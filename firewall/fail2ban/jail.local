@@ -1,0 +1,47 @@
+# fail2ban — copia in /etc/fail2ban/jail.local, metti i TUOI indirizzi in ignoreip, poi:
+#   sudo systemctl restart fail2ban && sudo fail2ban-client status
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 4
+backend  = systemd
+# I tuoi IP o le tue reti (casa, ufficio, rete del telefono): mai bannati. Separati da spazi.
+ignoreip = 127.0.0.1/8 ::1 203.0.113.7
+
+# ssh: 3 tentativi sbagliati in 15 minuti = fuori per sempre (le chiavi non sbagliano)
+[sshd]
+enabled  = true
+port     = ssh
+filter   = sshd
+maxretry = 3
+findtime = 15m
+bantime  = -1
+
+# Chi viene bannato 3 volte in un giorno da qualsiasi jail: fuori da tutte le porte, per sempre
+[recidive]
+enabled   = true
+logpath   = /var/log/fail2ban.log
+banaction = %(banaction_allports)s
+findtime  = 1d
+maxretry  = 3
+bantime   = -1
+
+# Password sbagliate sulle aree protette da nginx (auth_basic)
+[nginx-auth]
+enabled  = true
+port     = http,https
+filter   = nginx-auth
+logpath  = /var/log/nginx/error.log
+backend  = auto
+maxretry = 5
+
+# Trappole e scanner fermati da antibot-ia in nginx (risposta 444)
+[nginx-antibot]
+enabled  = true
+port     = http,https
+filter   = nginx-antibot
+logpath  = /var/log/nginx/access.log
+backend  = auto
+maxretry = 3
+findtime = 10m
+bantime  = 6h
