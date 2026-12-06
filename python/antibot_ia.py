@@ -46,6 +46,7 @@ BAIT_KB = max(0, min(512, int(os.environ.get("ANTIBOT_BAIT_KB", "0") or 0)))
 SCAN_NAV_MAX = max(10, int(os.environ.get("ANTIBOT_SCAN_NAV_MAX", "40") or 40))
 SCAN_404_MAX = max(5, int(os.environ.get("ANTIBOT_SCAN_404_MAX", "20") or 20))
 ALLOW_FILE = os.environ.get("ANTIBOT_ALLOW_FILE", "")
+ANTIREVERSE = os.environ.get("ANTIBOT_ANTIREVERSE", "1").strip().lower() not in ("0", "false", "no", "off")
 TRUST_PROXY = os.environ.get("ANTIBOT_TRUST_PROXY", "1").strip().lower() not in ("0", "false", "no", "off")
 
 AI_MESSAGE = (
@@ -82,6 +83,8 @@ HONEYPOT = re.compile(
     r"server-status|vendor/phpunit|telescope|_profiler|cgi-bin|config\.php|shell\.php|dump\.sql|backup\.zip)",
     re.I,
 )
+# anti reverse engineering: source map, sorgenti e file di sviluppo non si servono mai (404)
+DEV_FILE = re.compile(r"(\.(map|ts|tsx|scss|sass|less|bak|old|orig|swp)|~)$|(^|/)(package(-lock)?\.json|tsconfig\.json|(webpack|vite|rollup)\.config\.[cm]?js)$|(^|/)node_modules/", re.I)
 STATIC = re.compile(r"\.(js|css|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|mp3|wav|glb|txt|xml|map)$", re.I)
 FREE_PATHS = {"/robots.txt", "/health"}
 
@@ -279,6 +282,9 @@ class AntibotMiddleware:
 
         if banned(ip):
             return await reply(deny_banned(ip))
+
+        if ANTIREVERSE and DEV_FILE.search(path):
+            return await reply(PlainTextResponse("Not found", status_code=404, headers=_HDR))
 
         if HONEYPOT.search(path):
             if (h.get("sec-fetch-site") or "").strip():  # browser vero portato lì da un link: niente blocco

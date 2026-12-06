@@ -79,7 +79,7 @@ alla pagina, così leggerla costa token a chi insiste (spento di default).
 | 🐍 Python | [`python/antibot_ia.py`](python/antibot_ia.py) | middleware ASGI per FastAPI / Starlette |
 | 📄 Pagine | [`pagine/`](pagine) | `antibot-ia.html`, `robots.txt`, `llms.txt` |
 | 🧩 Anti reverse engineering | [`antireverse/offusca.mjs`](antireverse/offusca.mjs) + [`nginx/snippets/antireverse.conf`](nginx/snippets/antireverse.conf) | JavaScript offuscato, niente source map, sorgenti e file di sviluppo mai online (404) |
-| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh) | 9 prove contro l'app, con IP finti |
+| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh) | 11 prove contro l'app, con IP finti |
 | 🤖 Agenti | [`skill/antibot-ia/SKILL.md`](skill/antibot-ia/SKILL.md), [`AGENTS.md`](AGENTS.md) | skill per Claude Code e Codex, istruzioni per gli altri agenti |
 
 ## 🧩 Anti reverse engineering
@@ -138,7 +138,8 @@ app.use(guard.middleware);          // prima di tutte le altre route
 // guard.info()  → statistiche e ultimi blocchi    guard.unbanAll()  → sblocca tutti
 ```
 
-Opzioni: `basePath`, `apiPrefix` (`/api/`), `alwaysOpen`, `apiPerHour` (1500), `baitKb` (0), `message`.
+Opzioni: `basePath`, `apiPrefix` (`/api/`), `alwaysOpen`, `apiPerHour` (1500), `baitKb` (0), `message`,
+`antiReverse` (true: source map e file di sviluppo → 404; `ANTIBOT_ANTIREVERSE=0` lo spegne).
 `ANTIBOT=0` spegne tutto.
 
 ### Python (FastAPI / Starlette)
@@ -149,7 +150,7 @@ app.add_middleware(AntibotMiddleware, always_open=("/contatti.html",))
 ```
 
 Variabili: `ANTIBOT`, `ANTIBOT_BAN_SEC`, `ANTIBOT_BAIT_KB`, `ANTIBOT_SCAN_NAV_MAX`,
-`ANTIBOT_SCAN_404_MAX`, `ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`.
+`ANTIBOT_SCAN_404_MAX`, `ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`, `ANTIBOT_ANTIREVERSE` (1: source map e file di sviluppo → 404).
 
 ### Dietro un proxy
 

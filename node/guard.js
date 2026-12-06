@@ -43,6 +43,8 @@ const VERIFIED_BOTS = [
 // anteprime dei link nelle chat e nei social: leggono solo la pagina condivisa
 const PREVIEW_BOTS = /facebookexternalhit|facebookcatalog|whatsapp|telegrambot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|skypeuripreview|applebot\/|duckduckbot|yandexbot/i;
 const HONEYPOT = /^\/(\.env|\.git|\.aws|\.ssh|\.ds_store|wp-|wordpress|phpmyadmin|xmlrpc\.php|actuator|server-status|vendor\/phpunit|telescope|cgi-bin|boaform|config\.php|dump\.sql|backup\.zip)/i;
+// anti reverse engineering: source map, sorgenti e file di sviluppo non si servono mai (404)
+const DEV_FILE = /(\.(map|ts|tsx|scss|sass|less|bak|old|orig|swp)|~)$|(^|\/)(package(-lock)?\.json|tsconfig\.json|(webpack|vite|rollup)\.config\.[cm]?js)$|(^|\/)node_modules\//i;
 const STATIC_FILE = /\.(js|css|png|jpe?g|gif|webp|avif|svg|ico|woff2?|webmanifest|txt|xml|map)$/i;
 const DESKTOP_UA = /Windows NT|Macintosh|X11|Linux x86_64|CrOS|WOW64/i;
 const MOBILE_UA = /Mobile|Android|iPhone|iPad|; wv\)|Instagram|FBAN|FBAV/i;
@@ -103,6 +105,7 @@ function blockPage({ message, baitKb }) {
 export function createGuard({
   dataDir, basePath = '', apiPrefix = '/api/', alwaysOpen = [], apiPerHour = 1500, baitKb = 0,
   message = AI_MESSAGE, enabled = process.env.ANTIBOT !== '0', userAgent = 'antibot-ia/1',
+  antiReverse = process.env.ANTIBOT_ANTIREVERSE !== '0',
 } = {}) {
   if (!dataDir) throw new Error('antibot-ia: serve dataDir');
   const files = { ua: path.join(dataDir, 'bad-user-agents.txt'), ipsum: path.join(dataDir, 'block-ips-ipsum.txt'),
@@ -239,6 +242,8 @@ export function createGuard({
     const until = bans.get(ip);
     if (until && until > Date.now()) return deny(req, res, ip, p, 'già bloccato');
     if (blockIps.has(ip)) return deny(req, res, ip, p, 'IP in lista nera');
+
+    if (antiReverse && DEV_FILE.test(p)) { res.statusCode = 404; res.setHeader('Content-Type', 'text/plain; charset=utf-8'); return res.end('Not found'); }
 
     if (HONEYPOT.test(p)) { ban(ip, 'trappola ' + p, 3600_000); return deny(req, res, ip, p, 'trappola', { page: false }); }
 

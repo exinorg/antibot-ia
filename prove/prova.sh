@@ -28,5 +28,8 @@ prova 403 "finto Googlebot (IP non di Google)" -A 'Mozilla/5.0 (compatible; Goog
 prova 403 "Chrome senza intestazioni"    -A "$B"
 P=/.env prova 403 "trappola /.env"     -A "$B" -H 'accept-language: it-IT' 
 P=/robots.txt prova 200 "robots.txt leggibile anche dai bot" -A 'GPTBot/1.2'
+# anti reverse engineering: source map e file di sviluppo non escono mai (anche a un browser vero)
+P=/app.js.map prova 404 "source map nascosta"        "${BROWSER[@]}"
+P=/package.json prova 404 "package.json nascosto"    "${BROWSER[@]}"
 echo "---- $ok riuscite, $ko no"
 [ "$ko" = 0 ]
