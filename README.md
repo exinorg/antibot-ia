@@ -78,8 +78,32 @@ alla pagina, così leggerla costa token a chi insiste (spento di default).
 | 🟩 Node | [`node/guard.js`](node/guard.js) | middleware per Express o `http`, nessuna dipendenza |
 | 🐍 Python | [`python/antibot_ia.py`](python/antibot_ia.py) | middleware ASGI per FastAPI / Starlette |
 | 📄 Pagine | [`pagine/`](pagine) | `antibot-ia.html`, `robots.txt`, `llms.txt` |
+| 🧩 Anti reverse engineering | [`antireverse/offusca.mjs`](antireverse/offusca.mjs) + [`nginx/snippets/antireverse.conf`](nginx/snippets/antireverse.conf) | JavaScript offuscato, niente source map, sorgenti e file di sviluppo mai online (404) |
 | 🧪 Prove | [`prove/prova.sh`](prove/prova.sh) | 9 prove contro l'app, con IP finti |
 | 🤖 Agenti | [`skill/antibot-ia/SKILL.md`](skill/antibot-ia/SKILL.md), [`AGENTS.md`](AGENTS.md) | skill per Claude Code e Codex, istruzioni per gli altri agenti |
+
+## 🧩 Anti reverse engineering
+
+Bloccare i bot non basta se chi apre il sito con un browser vero può leggere tutto il tuo JavaScript.
+`antireverse/` prepara una copia del sito da mettere online:
+
+- i file `.js` vengono **offuscati** con [javascript-obfuscator](https://github.com/javascript-obfuscator/javascript-obfuscator) (MIT): nomi illeggibili, stringhe codificate, flusso del codice rimescolato, e il codice smette di funzionare se qualcuno lo riformatta per studiarlo;
+- **niente source map**: i riferimenti `sourceMappingURL` vengono tolti e i file `.map` non vengono copiati;
+- sorgenti e file di sviluppo (`.ts`, `.scss`, `package.json`, `node_modules`, configurazioni, backup) restano fuori;
+- dai file HTML e CSS vengono tolti i commenti;
+- con `--dominio example.com` il codice funziona solo sul tuo dominio.
+
+```bash
+cd antireverse && npm install
+node offusca.mjs ../mio-sito/public ../mio-sito/public-offuscato --dominio example.com
+```
+
+Servi `public-offuscato/` e tieni `public/` solo in locale. Rifallo dopo ogni modifica al JavaScript.
+In nginx aggiungi `include snippets/antireverse.conf;` in ogni `server{}`: source map, sorgenti e
+file di sviluppo rispondono 404 anche se per sbaglio finiscono sul server.
+
+**Limiti, detti chiaramente:** l'offuscamento rende molto più lungo e costoso capire e copiare il codice,
+ma non lo rende impossibile; quello che conta davvero (chiavi, prezzi, regole) va tenuto sul server, mai nel browser.
 
 ## Installazione rapida
 

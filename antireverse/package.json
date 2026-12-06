@@ -1,0 +1,12 @@
+{
+  "name": "antibot-ia-antireverse",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offusca il JavaScript di un sito per rendere più difficile il reverse engineering",
+  "type": "module",
+  "bin": { "offusca": "offusca.mjs" },
+  "scripts": { "prova": "node offusca.mjs esempio /tmp/antireverse-prova && node esempio/app.js && node /tmp/antireverse-prova/app.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "javascript-obfuscator": "5.11.0" },
+  "license": "MIT"
+}
