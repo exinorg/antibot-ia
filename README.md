@@ -1,4 +1,6 @@
-# antibot-ia 🛡️
+# antibot-ia
+
+<p align="center"><img src="docs/logo-antibot-ia.png" alt="Logo antibot-ia: robot barrato" width="160"></p>
 
 [![Licenza MIT](https://img.shields.io/badge/licenza-MIT-blue.svg)](LICENSE)
 [![nginx](https://img.shields.io/badge/nginx-antibot-009639.svg)](nginx/)
