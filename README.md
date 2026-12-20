@@ -75,11 +75,12 @@ alla pagina, così leggerla costa token a chi insiste (spento di default).
 | 🌐 nginx | [`nginx/conf.d/01-antibot-mappe.conf`](nginx/conf.d/01-antibot-mappe.conf) + [`nginx/snippets/antibot-ia.conf`](nginx/snippets/antibot-ia.conf) | bot IA → 403 con la pagina per le IA; scanner e trappole → 444; limiti di velocità |
 | 🌐 nginx | [`nginx/conf.d/00-default-catchall.conf`](nginx/conf.d/00-default-catchall.conf) | chi arriva all'IP del server senza un dominio vero → connessione chiusa |
 | ☁️ Cloudflare | [`nginx/aggiorna-cloudflare-ip.sh`](nginx/aggiorna-cloudflare-ip.sh) | IP veri dei visitatori dietro Cloudflare |
+| 🤖 Lista IA | [`nginx/aggiorna-bot-ia.sh`](nginx/aggiorna-bot-ia.sh) | aggiorna la lista pubblica dei bot IA ([ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt)) per nginx, da cron |
 | 🟩 Node | [`node/guard.js`](node/guard.js) | middleware per Express o `http`, nessuna dipendenza |
 | 🐍 Python | [`python/antibot_ia.py`](python/antibot_ia.py) | middleware ASGI per FastAPI / Starlette |
 | 📄 Pagine | [`pagine/`](pagine) | `antibot-ia.html`, `robots.txt`, `llms.txt` |
 | 🧩 Anti reverse engineering | [`antireverse/offusca.mjs`](antireverse/offusca.mjs) + [`nginx/snippets/antireverse.conf`](nginx/snippets/antireverse.conf) | JavaScript offuscato, niente source map, sorgenti e file di sviluppo mai online (404) |
-| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh) | 11 prove contro l'app, con IP finti |
+| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh), [`prove/prova-sfida.sh`](prove/prova-sfida.sh), [`prove/unita.mjs`](prove/unita.mjs), [`prove/unita.py`](prove/unita.py) | prove contro l'app (IP finti), prove di unità e prova della sfida |
 | 🤖 Agenti | [`skill/antibot-ia/SKILL.md`](skill/antibot-ia/SKILL.md), [`AGENTS.md`](AGENTS.md) | skill per Claude Code e Codex, istruzioni per gli altri agenti |
 
 ## 🧩 Anti reverse engineering
@@ -140,7 +141,8 @@ app.use(guard.middleware);          // prima di tutte le altre route
 
 Opzioni: `basePath`, `apiPrefix` (`/api/`), `alwaysOpen`, `apiPerHour` (1500), `baitKb` (0), `message`,
 `antiReverse` (true: source map e file di sviluppo → 404; `ANTIBOT_ANTIREVERSE=0` lo spegne).
-`ANTIBOT=0` spegne tutto.
+`ANTIBOT=0` spegne tutto. In più, facoltative: `challenge`, `secret`, `challengePow`, `challengeTtlH`,
+`persist`, `aiList`, `telegram` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
 
 ### Python (FastAPI / Starlette)
 
@@ -151,6 +153,8 @@ app.add_middleware(AntibotMiddleware, always_open=("/contatti.html",))
 
 Variabili: `ANTIBOT`, `ANTIBOT_BAN_SEC`, `ANTIBOT_BAIT_KB`, `ANTIBOT_SCAN_NAV_MAX`,
 `ANTIBOT_SCAN_404_MAX`, `ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`, `ANTIBOT_ANTIREVERSE` (1: source map e file di sviluppo → 404).
+In più, facoltative: `ANTIBOT_CHALLENGE`, `ANTIBOT_SECRET`, `ANTIBOT_CHALLENGE_POW`, `ANTIBOT_CHALLENGE_TTL`,
+`ANTIBOT_BANS_FILE`, `ANTIBOT_AI_BOTS_FILE`, `ANTIBOT_TG_TOKEN`/`ANTIBOT_TG_CHAT` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
 
 ### Dietro un proxy
 
@@ -167,6 +171,49 @@ direttamente su Internet.
 ```text
 203.0.113.7 2026-12-31T18:00:00Z
 ```
+
+## Protezioni in più (facoltative)
+
+Quattro difese che si accendono quando ti servono. Niente di tutto questo cambia il comportamento
+di default: vanno attivate di proposito.
+
+### Sfida invisibile anti-scraper
+
+Uno scraper che finge un browser ma **non esegue JavaScript** supera i controlli sulle intestazioni.
+Con la sfida accesa ogni pagina HTML chiede al browser una piccola prova in JavaScript (una firma da
+calcolare): i browser veri la risolvono in un attimo e ricevono un lasciapassare valido alcune ore;
+chi non esegue JavaScript non entra. Si accende con `challenge: true` (Node) o `ANTIBOT_CHALLENGE=1`.
+
+```bash
+ANTIBOT_CHALLENGE=1 ANTIBOT_SECRET="una-chiave-lunga-e-tua" node esempio.js
+```
+
+- `ANTIBOT_SECRET` — **mettila uguale su tutti i processi** (altrimenti ognuno rifiuta i lasciapassare degli altri). Se manca è casuale.
+- `ANTIBOT_CHALLENGE_POW` — difficoltà della prova (cifre esadecimali a zero, default 4; `0` = basta eseguire JavaScript, senza calcolo).
+- `ANTIBOT_CHALLENGE_TTL` — ore di validità del lasciapassare (default 12).
+
+Google e Bing verificati e le anteprime dei link **non** vedono la sfida (così la SEO non ne risente).
+Un visitatore con JavaScript disattivato resta fuori: per questo è spenta di default.
+
+### Blocchi che sopravvivono ai riavvii
+
+I blocchi si salvano in `bans.json` (nella `dataDir`, lato Node) e si rileggono all'avvio; più processi
+dello stesso sito se li scambiano tramite quel file. Acceso di default; `ANTIBOT_PERSIST=0` lo spegne.
+In Python imposta il file con `ANTIBOT_BANS_FILE=/percorso/bans.json`.
+
+### Lista dei bot IA aggiornata da sola
+
+Oltre ai bot IA già elencati, il sistema aggiunge la lista pubblica e curata
+[ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt). Lato Node è automatico ogni 6 ore
+(`ANTIBOT_AILIST=0` per spegnerlo). Per nginx (e per Python) la aggiorna
+[`nginx/aggiorna-bot-ia.sh`](nginx/aggiorna-bot-ia.sh) da mettere in cron; Python la legge da
+`ANTIBOT_AI_BOTS_FILE`.
+
+### Avvisi su Telegram
+
+Con `ANTIBOT_TG_TOKEN` e `ANTIBOT_TG_CHAT` ricevi un messaggio **riassuntivo** (non uno per blocco, e
+mai più di uno ogni 10 minuti — subito se i blocchi si impennano) con quanti blocchi, i motivi e gli IP
+(mascherati; `ANTIBOT_TG_FULLIP=1` per interi). Token e chat vanno nell'ambiente, **mai nel repository**.
 
 ## Come provarlo senza bloccarti
 
@@ -187,11 +234,20 @@ ok   403  finto Googlebot (IP non di Google)
 ok   403  Chrome senza intestazioni
 ok   403  trappola /.env
 ok   200  robots.txt leggibile anche dai bot
----- 9 riuscite, 0 no
+---- 11 riuscite, 0 no
 ```
 
 Ogni prova finge un IP delle reti di documentazione (198.51.100.x). Per vedere se Google passa,
 leggi i log (`grep -i googlebot /var/log/nginx/access.log`) invece di fingerti Google.
+
+Le altre prove (niente rete, poi un server locale):
+
+```bash
+node prove/unita.mjs            # funzioni interne Node
+python prove/unita.py           # funzioni interne Python
+# sfida invisibile end-to-end (server avviato con ANTIBOT_CHALLENGE=1 ANTIBOT_CHALLENGE_POW=1):
+./prove/prova-sfida.sh http://127.0.0.1:3000
+```
 
 ## Skill per Claude Code, Codex e altri agenti
 
@@ -207,9 +263,9 @@ Gli agenti che non usano le skill (Cursor, Gemini CLI, Copilot, Aider…) leggon
 
 ## Limiti (detti chiaramente)
 
-- Un bot che imita perfettamente un browser vero, da IP puliti e con calma, **passa**: nessun filtro lato server ferma tutto. Per quei casi servono Cloudflare (Bot Fight Mode, "Block AI bots") o una sfida JavaScript.
+- Un bot che imita perfettamente un browser vero, da IP puliti e con calma, **passa**: nessun filtro lato server ferma tutto. La [sfida invisibile](#protezioni-in-più-facoltative) alza molto l'asticella (ferma gli scraper che non eseguono JavaScript); per i casi estremi restano Cloudflare (Bot Fight Mode, "Block AI bots").
 - Il messaggio per le IA funziona con gli agenti che rispettano le istruzioni del proprietario del sito; non è una barriera tecnica.
-- I blocchi di Node e Python stanno in memoria: un riavvio li azzera (le liste nere scaricate restano su disco).
+- I blocchi possono [sopravvivere ai riavvii](#protezioni-in-più-facoltative) (`bans.json`): acceso di default in Node, con `ANTIBOT_BANS_FILE` in Python. Le liste nere scaricate restano comunque su disco.
 - Solo IPv4 per le liste nere e la lista bianca a tempo.
 - Le soglie (pagine al minuto, richieste API all'ora) vanno regolate sul tuo traffico: un'app che fa molte chiamate API può superarle.
 
@@ -225,6 +281,7 @@ letting humans, DNS-verified Googlebot/Bingbot and chat link previews through:
 - **Node middleware** (`node/guard.js`, zero dependencies, Express or plain `http`) and **Python ASGI middleware** (`python/antibot_ia.py`, FastAPI/Starlette): public IP blocklists refreshed every 6 h, AI/script user-agents, fake-browser header scoring, honeypots, fake Googlebot detection via reverse+forward DNS, API rate limit, scan detection, time-limited allow-list.
 - **`robots.txt` and `llms.txt`** that spell out the refusal.
 - **A skill for Claude Code and Codex** plus `AGENTS.md` for other coding agents: install safely (backups, allow-list first, `nginx -t`), test with fake IPs on the server — and stop when *they* hit the block page.
+- **Optional extras** (all off by default; see the Italian section above): an invisible JavaScript proof-of-work challenge that stops headless scrapers, persistent/shared bans, the public [ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt) list auto-updated, and throttled Telegram alerts.
 
 Never test your public site from your own machine with bot user-agents: you will ban your own IP.
 Use `prove/prova.sh` on the server.
