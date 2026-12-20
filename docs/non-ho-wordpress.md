@@ -53,3 +53,14 @@ Serve spegnerla solo se un sito inizia davvero a usare WordPress.
 - Test: `node prove/test-wp-trap.mjs` — include gli esempi reali dai log
   (wp-admin/install 68, wp-login 24, .git/config 17, .env 16,
   wlwmanifest varianti 10–11 in 7 giorni su un sito senza WordPress).
+
+## Path personalizzati da bloccare
+
+Nel pannello visite, campo **«Path da bloccare»**: aggiungi un percorso
+(es. `admin.php` o `/admin.php`), lista rimuovibile. Validazione stretta:
+solo percorsi (niente URL/host/query/`..`), niente favicon/robots/sitemap,
+max 100. Chi cerca quel path viene bloccato 24 ore su tutti i siti,
+anche con spunta WordPress spenta. Pattern scanner aggiuntivi:
+`cache.php` anche annidato (`/images/cache.php`), `cgi-bin`, segmenti
+ripetuti (`/images/images/…`, `/cgi-bin/cgi-bin/…`) e PHP sotto
+images/uploads — immagini legittime escluse.

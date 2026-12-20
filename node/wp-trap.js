@@ -19,7 +19,7 @@ const fs = require('fs');
 const TRAP_TTL_MS = 24 * 3600_000;
 
 // Segmento trappola ovunque nel path: copre prefissi /blog/ /web/ ecc.
-const TRAP_PATH_RE = /(?:^|\/)(?:wp-admin|wp-content|wp-includes|wp-json)(?:\/|$)|(?:^|\/)(?:wp-login|wp-config|wp-cron|wp-signup|wp-activate|wp-trackback|wp-comments-post|wp-load|wp-settings|wp-blog-header|wp-mail|wp-links-opml|xmlrpc|phpinfo|adminer)\.php(?:\/|$)|(?:^|\/)wlwmanifest\.xml(?:\/|$)|(?:^|\/)\.git(?:\/|$)|(?:^|\/)\.env(?:\.|\/|$)/;
+const TRAP_PATH_RE = /(?:^|\/)(?:wp-admin|wp-content|wp-includes|wp-json|cgi-bin)(?:\/|$)|(?:^|\/)(?:wp-login|wp-config|wp-cron|wp-signup|wp-activate|wp-trackback|wp-comments-post|wp-load|wp-settings|wp-blog-header|wp-mail|wp-links-opml|xmlrpc|phpinfo|adminer|cache)\.php(?:\/|$)|(?:^|\/)wlwmanifest\.xml(?:\/|$)|(?:^|\/)\.git(?:\/|$)|(?:^|\/)\.env(?:\.|\/|$)|(?:^|\/)(?:images|uploads|img|media)(?:\/[^\/]+)?\/[^\/]+\.php(?:\/|$)|(?:^|\/)(images|uploads|cgi-bin)\/\1(?:\/|$)/;
 
 function normalizeTrapPath(rawPath) {
   let p = String(rawPath || '').split('?')[0].split('#')[0];
@@ -48,4 +48,34 @@ function noWordpressEnabled(settingsPath) {
   } catch { return true; }
 }
 
-module.exports = { TRAP_TTL_MS, TRAP_PATH_RE, normalizeTrapPath, isTrapPath, noWordpressEnabled };
+const CUSTOM_FORBIDDEN = new Set(['/', '/favicon.ico', '/favicon.png', '/robots.txt', '/sitemap.xml', '/ads.txt', '/app-ads.txt', '/llms.txt']);
+// Path personalizzati dal pannello (es. admin.php): solo percorsi, niente URL.
+function validateCustomTrapPath(raw) {
+  let p = String(raw || '').trim().toLowerCase();
+  if (!p) return null;
+  if (/^[a-z][a-z0-9+.-]*:/.test(p) || p.startsWith('//')) return null;
+  if (/[\s?#<>"'\\]/.test(p)) return null;
+  if (!p.startsWith('/')) p = '/' + p;
+  p = p.replace(/\/{2,}/g, '/');
+  if (p.length < 2 || p.length > 120) return null;
+  if (!/^\/[a-z0-9\/._~-]+$/.test(p)) return null;
+  if (p.split('/').includes('..') || p.split('/').includes('.')) return null;
+  if (CUSTOM_FORBIDDEN.has(p) || p.startsWith('/.well-known/')) return null;
+  return p;
+}
+function normalizeCustomTrapPaths(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    const p = validateCustomTrapPath(item);
+    if (p && !out.includes(p)) out.push(p);
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+function isCustomTrapPath(rawPath, customTrapPaths = []) {
+  const clean = normalizeTrapPath(rawPath);
+  return customTrapPaths.some((p) => clean === p || (p.endsWith('/') && clean.startsWith(p)));
+}
+
+module.exports = { TRAP_TTL_MS, TRAP_PATH_RE, normalizeTrapPath, isTrapPath, noWordpressEnabled, validateCustomTrapPath, normalizeCustomTrapPaths, isCustomTrapPath };

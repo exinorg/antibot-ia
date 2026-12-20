@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { isTrapPath, normalizeTrapPath, noWordpressEnabled, TRAP_TTL_MS } = require('../node/wp-trap.js');
+const { isTrapPath, normalizeTrapPath, noWordpressEnabled, TRAP_TTL_MS, validateCustomTrapPath, normalizeCustomTrapPaths, isCustomTrapPath } = require('../node/wp-trap.js');
 
 for (const p of [
   '/wp-admin/install.php', '/wp-login.php', '/.git/config', '/.env',
@@ -22,6 +22,7 @@ for (const p of [
 for (const p of [
   '/favicon.ico', '/favicon.png', '/', '/robots.txt', '/sitemap.xml',
   '/guide/wp-admin-guida', '/api/config/', '/ambiente', '/git',
+  '/images/auto.jpg', '/uploads/documento.pdf', '/cache',
 ]) assert.equal(isTrapPath(p), false, `non trappola attesa: ${p}`);
 
 assert.equal(normalizeTrapPath('//wp-includes/wlwmanifest.xml'), '/wp-includes/wlwmanifest.xml');
@@ -36,3 +37,9 @@ fs.writeFileSync(settings, JSON.stringify({ noWordpress: true }));
 assert.equal(noWordpressEnabled(settings), true);
 
 console.log('test-wp-trap ok');
+
+assert.equal(validateCustomTrapPath('admin.php'), '/admin.php');
+assert.equal(validateCustomTrapPath('https://evil.example/admin.php'), null);
+assert.equal(validateCustomTrapPath('/favicon.ico'), null);
+assert.deepEqual(normalizeCustomTrapPaths(['admin.php', '/admin.php']), ['/admin.php']);
+assert.equal(isCustomTrapPath('/ADMIN.PHP', ['/admin.php']), true);
