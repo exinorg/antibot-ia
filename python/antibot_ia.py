@@ -18,8 +18,9 @@ In più, facoltativi:
   - sfida invisibile in JavaScript sulle pagine (ANTIBOT_CHALLENGE=1): i browser veri la risolvono senza
     accorgersene e ricevono un lasciapassare; gli scraper che non eseguono JavaScript restano fuori;
   - blocchi salvati su file e condivisi tra i processi (ANTIBOT_BANS_FILE=/percorso/bans.json);
-  - lista pubblica dei bot IA caricata da un file (ANTIBOT_AI_BOTS_FILE=/percorso/ai-bots.txt), aggiornato
-    da fuori (dal lato Node o da nginx/aggiorna-bot-ia.sh via cron);
+  - liste pubbliche caricate da file: bot IA (ANTIBOT_AI_BOTS_FILE=/percorso/ai-bots.txt) e programmi
+    cattivi (ANTIBOT_BAD_UA_FILE=/percorso/bad-user-agents.txt), aggiornate da fuori. Anteprime e motori
+    ammessi passano prima di queste liste; i nomi valgono come parola intera;
   - avviso riassuntivo su Telegram quando i blocchi si impennano (ANTIBOT_TG_TOKEN + ANTIBOT_TG_CHAT);
     con ANTIBOT_TG_SPIKE_ONLY=1 solo nelle ondate, senza i riassunti di routine.
 
@@ -43,6 +44,7 @@ Variabili d'ambiente:
     ANTIBOT_CHALLENGE_TTL=12  ore di validità del lasciapassare dopo la sfida
     ANTIBOT_BANS_FILE=...     file dove salvare i blocchi (condivisi tra i processi)
     ANTIBOT_AI_BOTS_FILE=...  file con la lista pubblica dei bot IA (un nome per riga o JSON)
+    ANTIBOT_BAD_UA_FILE=...   file con la lista pubblica dei programmi cattivi (un nome per riga)
     ANTIBOT_TG_TOKEN, ANTIBOT_TG_CHAT   bot e chat Telegram per gli avvisi (NON vanno nel repository)
     ANTIBOT_TG_FULLIP=1       negli avvisi mostra l'IP intero invece di mascherarlo
     ANTIBOT_TG_SPIKE_ONLY=1   avvisa solo nelle ondate di blocchi, senza i riassunti di routine
@@ -96,6 +98,7 @@ CHALLENGE_POW = max(0, min(6, int(os.environ.get("ANTIBOT_CHALLENGE_POW", "4") o
 CHALLENGE_TTL_H = max(1, int(os.environ.get("ANTIBOT_CHALLENGE_TTL", "12") or 12))
 BANS_FILE = os.environ.get("ANTIBOT_BANS_FILE", "")
 AI_BOTS_FILE = os.environ.get("ANTIBOT_AI_BOTS_FILE", "")
+BAD_UA_FILE = os.environ.get("ANTIBOT_BAD_UA_FILE", "")
 TG_TOKEN = os.environ.get("ANTIBOT_TG_TOKEN", "")
 TG_CHAT = os.environ.get("ANTIBOT_TG_CHAT", "")
 TG_FULLIP = os.environ.get("ANTIBOT_TG_FULLIP", "0").strip() == "1"
@@ -146,7 +149,13 @@ SCRIPT_UA = re.compile(
 )
 SEARCH_UA = re.compile(r"googlebot|mediapartners-google|adsbot-google|google-inspectiontool|bingbot|msnbot", re.I)
 SEARCH_HOSTS = re.compile(r"\.(googlebot|google|googleusercontent)\.com$|\.search\.msn\.com$")
-PREVIEW_UA = re.compile(r"facebookexternalhit|whatsapp|telegrambot|twitterbot|linkedinbot|slackbot|discordbot", re.I)
+# anteprime dei link e motori ammessi: leggono le pagine, non le API. Applebot e Bravebot
+# valgono solo con la barra (Applebot-Extended resta un bot IA da bloccare).
+PREVIEW_UA = re.compile(
+    r"facebookexternalhit|facebookcatalog|whatsapp|telegrambot|twitterbot|linkedinbot|pinterest|"
+    r"slackbot|discordbot|skypeuripreview|applebot/|bravebot/|duckduckbot|yandexbot",
+    re.I,
+)
 
 # Le trappole si cercano in qualunque segmento, dopo normalizzazione del percorso:
 # /x/.env e /a/../.env non devono valere meno di /.env.
@@ -184,6 +193,7 @@ _verified: dict[str, bool] = {}
 _allow = {"at": 0.0, "map": {}}
 _bans_io = {"mtime": 0.0, "saved": 0.0}
 _ai = {"extra": None, "mtime": 0.0, "at": 0.0}
+_bad = {"extra": None, "mtime": 0.0, "at": 0.0}
 _tg = {"pending": [], "last": 0.0, "timer": None}
 
 
@@ -430,7 +440,7 @@ def unban(ip: str) -> bool:
     return r
 
 
-# --- lista pubblica dei bot IA, caricata da un file (JSON o un nome per riga) --------------------
+# --- liste pubbliche (bot IA e programmi cattivi), caricate da file ---------------------------
 def _ai_names(text: str) -> list[str]:
     names: list[str] = []
     try:
@@ -438,36 +448,82 @@ def _ai_names(text: str) -> list[str]:
         names = list(j) if isinstance(j, list) else list(j.keys())
     except ValueError:
         names = text.splitlines()
-    return [s.strip() for s in names if s.strip() and not s.strip().startswith("#")]
+    return [
+        str(s).strip() for s in names
+        if str(s).strip() and not str(s).strip().startswith(("#", "__"))
+    ]
+
+
+def _bad_names(text: str) -> list[str]:
+    # la lista contiene nomi con "\ " (spazi già escapati): si tolgono gli escape e si rifanno
+    names = [re.sub(r"\\(.)", r"\1", line.strip()) for line in text.splitlines()]
+    return [s for s in names if s and not s.startswith(("#", "__"))]
+
+
+def _public_list_regex(names: list[str]):
+    """Nomi delle liste pubbliche come parola intera.
+
+    Senza confini, "nbot" prende LinkedInBot, "oBot" prende "robots" nello
+    user-agent di Slack e "Disco" prende Discordbot. Il confine si mette solo
+    dal lato in cui il nome comincia/finisce con lettera, cifra o _: un nome
+    che finisce con "/" deve poter essere seguito dal numero di versione.
+    """
+    clean = list(dict.fromkeys(
+        str(n).strip() for n in names
+        if str(n).strip() and not str(n).strip().startswith(("#", "__"))
+    ))
+    if not clean:
+        return None
+    parts = []
+    for name in clean:
+        before = r"(?<![A-Za-z0-9_])" if re.match(r"[A-Za-z0-9_]", name) else ""
+        after = r"(?![A-Za-z0-9_])" if re.search(r"[A-Za-z0-9_]$", name) else ""
+        parts.append(before + re.escape(name) + after)
+    return re.compile("|".join(parts), re.I)
+
+
+def _load_public_list(file_path: str, state: dict, parser) -> None:
+    if not file_path:
+        return
+    now = time.time()
+    if now - state["at"] < 60:  # controlla il file al massimo una volta al minuto
+        return
+    state["at"] = now
+    try:
+        mtime = os.path.getmtime(file_path)
+    except OSError:
+        return
+    if mtime <= state["mtime"]:
+        return
+    state["mtime"] = mtime
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            names = parser(f.read())
+    except OSError:
+        return
+    state["extra"] = _public_list_regex(names)
 
 
 def _load_ai_bots() -> None:
-    if not AI_BOTS_FILE:
-        return
-    now = time.time()
-    if now - _ai["at"] < 60:  # controlla il file al massimo una volta al minuto
-        return
-    _ai["at"] = now
-    try:
-        mtime = os.path.getmtime(AI_BOTS_FILE)
-    except OSError:
-        return
-    if mtime <= _ai["mtime"]:
-        return
-    _ai["mtime"] = mtime
-    try:
-        with open(AI_BOTS_FILE, encoding="utf-8") as f:
-            names = _ai_names(f.read())
-    except OSError:
-        return
-    _ai["extra"] = re.compile("|".join(re.escape(x) for x in names), re.I) if names else None
+    _load_public_list(AI_BOTS_FILE, _ai, _ai_names)
+
+
+def _load_bad_ua() -> None:
+    _load_public_list(BAD_UA_FILE, _bad, _bad_names)
+
+
+def _ai_extra_bot(ua: str) -> bool:
+    extra = _ai["extra"]
+    return bool(extra and extra.search(ua))
+
+
+def _bad_extra_bot(ua: str) -> bool:
+    extra = _bad["extra"]
+    return bool(extra and extra.search(ua))
 
 
 def _ai_bot(ua: str) -> bool:
-    if AI_BOT_UA.search(ua):
-        return True
-    extra = _ai["extra"]
-    return bool(extra and extra.search(ua))
+    return bool(AI_BOT_UA.search(ua) or _ai_extra_bot(ua))
 
 
 # --- sfida invisibile: una prova in JavaScript, firmata, senza stato sul server -----------------
@@ -690,6 +746,8 @@ if BANS_FILE:
     _load_bans(force=True)
 if AI_BOTS_FILE:
     _load_ai_bots()
+if BAD_UA_FILE:
+    _load_bad_ua()
 
 
 class AntibotMiddleware:
@@ -709,6 +767,7 @@ class AntibotMiddleware:
 
         _load_bans()  # raccoglie i blocchi scritti dagli altri processi
         _load_ai_bots()
+        _load_bad_ua()
 
         if _local(ip) or _allowed(ip) or path in FREE_PATHS or path in self.always_open:
             return await self.app(scope, receive, send)
@@ -745,14 +804,21 @@ class AntibotMiddleware:
             ban(ip, "finto Googlebot/Bingbot")
             return await reply(deny_ai(path))
 
-        if _ai_bot(ua) or SCRIPT_UA.search(ua) or len(ua) < 12:
+        # liste interne prima: un GPTBot che aggiunge "facebookexternalhit" allo user-agent resta fuori
+        if AI_BOT_UA.search(ua) or SCRIPT_UA.search(ua):
             ban(ip, f"bot/programma: {ua[:80] or 'senza user-agent'}")
             return await reply(deny_ai(path))
 
-        if PREVIEW_UA.search(ua):  # anteprime dei link: solo pagine, niente API
+        # ammessi prima delle liste pubbliche: quelle contengono anche facebookexternalhit,
+        # Applebot, Bravebot e pezzi di parola che prenderebbero LinkedInBot, Slack e Discord
+        if PREVIEW_UA.search(ua):  # anteprime e motori ammessi: solo pagine, niente API
             if path.startswith("/api/"):
                 return await reply(deny_ai(path))
             return await self.app(scope, receive, send)
+
+        if _ai_extra_bot(ua) or _bad_extra_bot(ua) or len(ua) < 12:
+            ban(ip, f"bot/programma: {ua[:80] or 'senza user-agent'}")
+            return await reply(deny_ai(path))
 
         page = method == "GET" and not STATIC.search(path) and not path.startswith("/api/")
         if page and fake_browser(h):

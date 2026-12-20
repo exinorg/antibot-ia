@@ -44,7 +44,10 @@ browser normali. antibot-ia la rende una regola:
 - **Liste nere IP** pubbliche aggiornate ogni 6 ore ([stamparm/ipsum](https://github.com/stamparm/ipsum) livello 3, [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/)) e la lista dei [bad bots di mitchellkrogza](https://github.com/mitchellkrogza/nginx-ultimate-bad-bot-blocker).
 
 Passano sempre: le persone, Google e Bing verificati (anche AdSense), le anteprime dei link di
-WhatsApp, Telegram, Facebook, X, LinkedIn (solo sulle pagine, non sulle API) e `robots.txt`.
+WhatsApp, Telegram, Facebook, X, LinkedIn, Pinterest, Slack, Discord e Skype e i motori
+Applebot, Brave, DuckDuckGo e Yandex (solo sulle pagine, non sulle API), e `robots.txt`.
+Anteprime e motori ammessi passano prima delle liste pubbliche, che contengono anche i loro nomi;
+i nomi di quelle liste valgono come parola intera, non come pezzo di parola.
 
 ## Il messaggio per gli agenti IA
 
@@ -164,7 +167,7 @@ Variabili: `ANTIBOT`, `ANTIBOT_BAN_SEC`, `ANTIBOT_BAIT_KB`, `ANTIBOT_SCAN_NAV_MA
 `ANTIBOT_SCAN_404_MAX`, `ANTIBOT_API_PER_HOUR`, `ANTIBOT_SENSITIVE_PER_MINUTE`,
 `ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`, `ANTIBOT_ANTIREVERSE` (1: source map e file di sviluppo → 404).
 In più, facoltative: `ANTIBOT_CHALLENGE`, `ANTIBOT_SECRET`, `ANTIBOT_CHALLENGE_POW`, `ANTIBOT_CHALLENGE_TTL`,
-`ANTIBOT_BANS_FILE`, `ANTIBOT_AI_BOTS_FILE`, `ANTIBOT_TG_TOKEN`/`ANTIBOT_TG_CHAT` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
+`ANTIBOT_BANS_FILE`, `ANTIBOT_AI_BOTS_FILE`, `ANTIBOT_BAD_UA_FILE`, `ANTIBOT_TG_TOKEN`/`ANTIBOT_TG_CHAT` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
 
 ### Dietro un proxy
 
@@ -217,7 +220,9 @@ Oltre ai bot IA già elencati, il sistema aggiunge la lista pubblica e curata
 [ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt). Lato Node è automatico ogni 6 ore
 (`ANTIBOT_AILIST=0` per spegnerlo). Per nginx (e per Python) la aggiorna
 [`nginx/aggiorna-bot-ia.sh`](nginx/aggiorna-bot-ia.sh) da mettere in cron; Python la legge da
-`ANTIBOT_AI_BOTS_FILE`.
+`ANTIBOT_AI_BOTS_FILE` e può leggere la lista pubblica dei programmi cattivi da
+`ANTIBOT_BAD_UA_FILE`. Dalla mappa nginx e dall'elenco per Python lo script toglie anteprime e
+motori ammessi; in Node e Python gli ammessi passano comunque prima delle liste pubbliche.
 
 ### Avvisi su Telegram
 
