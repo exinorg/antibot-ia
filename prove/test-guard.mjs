@@ -276,3 +276,80 @@ test('Telegram solo ondate: un solo indirizzo che fa scattare più volte lo stes
     assert.equal(inviati.length, 0);
   });
 });
+
+// ---- liste pubbliche: gli ammessi passano prima, i nomi valgono come parola intera -------------
+function guardConListePubbliche() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antibot-liste-'));
+  fs.writeFileSync(path.join(dataDir, 'ai-bots.txt'), [
+    'facebookexternalhit', 'facebookcatalog', 'WhatsApp', 'TelegramBot', 'Twitterbot',
+    'LinkedInBot', 'Pinterest', 'Slackbot', 'Discordbot', 'SkypeUriPreview', 'Applebot',
+    'Bravebot', 'DuckDuckBot', 'YandexBot', 'Applebot-Extended', 'FacebookBot', 'nbot',
+    'GPTBot', '__chiave-interna',
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(dataDir, 'bad-user-agents.txt'), 'oBot\nDisco\n__programma-interno\n');
+  return guard({ dataDir });
+}
+
+test('liste pubbliche: anteprime e motori ammessi leggono le pagine, non le API', async () => {
+  const g = guardConListePubbliche();
+  const ammessi = [
+    'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0',
+    'facebookcatalog/1.0',
+    'WhatsApp/2.23.20.0',
+    'TelegramBot (like TwitterBot)',
+    'Twitterbot/1.0',
+    'LinkedInBot/1.0 (compatible; Mozilla/5.0; Jakarta Commons-HttpClient/3.1 +http://www.linkedin.com)',
+    'Pinterest/0.2 (+https://www.pinterest.com/bot.html)',
+    'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
+    'Discordbot/2.0; +https://discordapp.com',
+    'SkypeUriPreview Preview/0.5',
+    'Mozilla/5.0 (compatible; Applebot/0.1; +http://www.apple.com/go/applebot)',
+    'Bravebot/1.0',
+    'DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)',
+    'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)',
+  ];
+  for (const [i, ua] of ammessi.entries()) {
+    const ip = `198.51.100.${100 + i}`;
+    const pagina = await call(g, { ip, url: '/', headers: { 'user-agent': ua } });
+    assert.equal(pagina.passed, true, 'deve passare sulla pagina: ' + ua);
+    const api = await call(g, { ip, url: '/api/dati', headers: { 'user-agent': ua } });
+    assert.equal(api.passed, false, 'non deve passare sulle API: ' + ua);
+    assert.equal(api.res.statusCode, 403, 'API rifiutata con 403: ' + ua);
+  }
+});
+
+test('liste pubbliche: bot IA e programmi restano bloccati, anche travestiti da anteprima', async () => {
+  const g = guardConListePubbliche();
+  const bloccati = [
+    'Applebot-Extended/1.0',
+    'FacebookBot/1.0',
+    'meta-externalagent/1.1',
+    'meta-externalfetcher/1.1',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)',
+    'Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+    'GPTBot/1.2 facebookexternalhit/1.1',
+    'nbot/1.0',
+    'oBot/1.0',
+    'Disco/1.0',
+  ];
+  for (const [i, ua] of bloccati.entries()) {
+    const esito = await call(g, { ip: `203.0.113.${100 + i}`, url: '/', headers: { 'user-agent': ua } });
+    assert.equal(esito.passed, false, 'deve restare bloccato: ' + ua);
+    assert.equal(esito.res.statusCode, 403, 'bloccato con 403: ' + ua);
+  }
+});
+
+test('liste pubbliche: un nome dentro un altra parola non blocca e le chiavi __ si saltano', async () => {
+  const g = guardConListePubbliche();
+  const passano = [
+    'MyLinkedInBotClone/1.0',       // contiene "nbot" solo come pezzo di parola
+    'RobotDiscoParty/1.0',          // contiene "oBot" e "Disco" solo come pezzi di parola
+    '__chiave-interna/1.0',
+    '__programma-interno/1.0',
+  ];
+  for (const [i, ua] of passano.entries()) {
+    const esito = await call(g, { ip: `192.0.2.${100 + i}`, url: '/', headers: { 'user-agent': ua } });
+    assert.equal(esito.passed, true, 'non deve essere bloccato da un pezzo di parola: ' + ua);
+  }
+});

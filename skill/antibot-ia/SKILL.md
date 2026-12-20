@@ -77,7 +77,9 @@ Quattro difese in più, spente di default (tranne dove indicato):
 - **Blocchi persistenti**: salvati in `bans.json` e condivisi tra i processi. Acceso in Node
   (`ANTIBOT_PERSIST=0` lo spegne); in Python serve `ANTIBOT_BANS_FILE`.
 - **Lista bot IA pubblica** (ai.robots.txt): in Node automatica ogni 6 ore; per nginx e Python usa
-  `nginx/aggiorna-bot-ia.sh` (cron) e, per Python, `ANTIBOT_AI_BOTS_FILE`.
+  `nginx/aggiorna-bot-ia.sh` (cron) e, per Python, `ANTIBOT_AI_BOTS_FILE` (programmi cattivi:
+  `ANTIBOT_BAD_UA_FILE`). Anteprime e motori ammessi passano prima delle liste pubbliche e lo
+  script li toglie dalla mappa nginx; i nomi pubblici valgono come parola intera.
 - **Avvisi Telegram** (`ANTIBOT_TG_TOKEN` + `ANTIBOT_TG_CHAT`): un riassunto quando i blocchi si impennano.
   Con `ANTIBOT_TG_SPIKE_ONLY=1` arriva solo l'avviso delle ondate (almeno `ANTIBOT_TG_SPIKE` blocchi nuovi in
   due minuti, 20 di default; poi `ANTIBOT_TG_PAUSE` minuti di silenzio, 15), senza riassunti di routine;

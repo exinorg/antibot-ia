@@ -5,15 +5,16 @@
 //     più un file manuale. Gli IP bloccati a tempo restano fuori fino alla scadenza.
 //  2. Trappole: chi apre /.env, /.git, /wp-admin… viene bloccato per un'ora.
 //  3. Finti Googlebot/Bingbot: ammessi solo se il DNS inverso (e diretto) conferma che l'IP è davvero di Google/Bing.
-//  4. Bot delle IA (GPTBot, ClaudeBot, Perplexity… + la lista pubblica ai.robots.txt, aggiornata da sola):
-//     pagina di blocco con il messaggio per gli agenti IA, IP fuori per un'ora.
-//  5. Programmi (curl, python-requests, headless, scanner) e la lista pubblica dei "bad bots": fuori per 30 minuti.
-//  6. Browser falsi: un "Chrome" che non manda le intestazioni di ogni browser vero (lingua, sec-fetch…),
+//  4. Bot delle IA e programmi scritti nelle liste interne (GPTBot, ClaudeBot, curl, scanner…): fuori.
+//  5. Anteprime e motori ammessi (Facebook, Slack, Discord, Applebot/, Bravebot/…): pagine sì, API no.
+//     Passano prima delle liste pubbliche, che contengono anche i loro nomi.
+//  6. Liste pubbliche dei bot IA e dei "bad bots": nomi cercati come parola intera, non come pezzo di parola.
+//  7. Browser falsi: un "Chrome" che non manda le intestazioni di ogni browser vero (lingua, sec-fetch…),
 //     oppure dichiara piattaforma/versione incoerenti con le intestazioni Client Hints.
-//  7. Sfida invisibile (facoltativa): le pagine chiedono una piccola prova in JavaScript. I browser veri la
+//  8. Sfida invisibile (facoltativa): le pagine chiedono una piccola prova in JavaScript. I browser veri la
 //     risolvono senza accorgersene e ricevono un lasciapassare; gli scraper che fingono un browser ma non
 //     eseguono JavaScript restano fuori. Si accende con challenge:true oppure ANTIBOT_CHALLENGE=1.
-//  8. Limiti scorrevoli per IP su API, navigazione, 404 ed endpoint sensibili (login, reset, OTP…):
+//  9. Limiti scorrevoli per IP su API, navigazione, 404 ed endpoint sensibili (login, reset, OTP…):
 //     una raffica a cavallo di due finestre fisse non raddoppia il budget.
 // Anteprime dei link (WhatsApp, Telegram, Facebook…) leggono le pagine ma non le API.
 //
@@ -67,7 +68,7 @@ const VERIFIED_BOTS = [
   { re: /bingbot|bingpreview|msnbot|adidxbot/i, hosts: /\.search\.msn\.com$/ },
 ];
 // anteprime dei link nelle chat e nei social: leggono solo la pagina condivisa
-const PREVIEW_BOTS = /facebookexternalhit|facebookcatalog|whatsapp|telegrambot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|skypeuripreview|applebot\/|duckduckbot|yandexbot/i;
+const PREVIEW_BOTS = /facebookexternalhit|facebookcatalog|whatsapp|telegrambot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|skypeuripreview|applebot\/|bravebot\/|duckduckbot|yandexbot/i;
 // Le trappole si cercano in qualunque segmento, non solo all'inizio: /x/.env e /a/../.env
 // non devono valere meno di /.env. Il percorso viene prima normalizzato (canonicalPath).
 // Due attenzioni: i percorsi di WordPress che gli scanner provano per primi (wp-includes, wp-json,
@@ -98,7 +99,23 @@ function aiNames(text) {
   let names = [];
   try { const j = JSON.parse(text); names = Array.isArray(j) ? j : Object.keys(j); }
   catch { names = text.split(/\r?\n/); }
-  return names.map((s) => String(s).trim()).filter((s) => s && !s.startsWith('#'));
+  return names.map((s) => String(s).trim()).filter((s) => s && !s.startsWith('#') && !s.startsWith('__'));
+}
+
+// Nomi delle liste pubbliche: valgono come parola intera. Senza confini, "nbot" prende
+// LinkedInBot, "oBot" prende "robots" nello user-agent di Slack e "Disco" prende Discordbot.
+// Il confine si mette solo dal lato in cui il nome comincia/finisce con lettera, cifra o _:
+// un nome che finisce con "/" deve poter essere seguito dal numero di versione.
+function publicListRegex(names) {
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const clean = [...new Set(names.map((n) => String(n).trim()).filter((n) => n && !n.startsWith('#') && !n.startsWith('__')))];
+  if (!clean.length) return null;
+  const parts = clean.map((name) => {
+    const before = /^[A-Za-z0-9_]/.test(name) ? '(?<![A-Za-z0-9_])' : '';
+    const after = /[A-Za-z0-9_]$/.test(name) ? '(?![A-Za-z0-9_])' : '';
+    return before + esc(name) + after;
+  });
+  try { return new RegExp(`(?:${parts.join('|')})`, 'i'); } catch { return null; }
 }
 
 // Normalizza il percorso prima di ogni confronto: decodifica percentuali anche doppie,
@@ -263,17 +280,16 @@ export function createGuard({
 
   const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
   function loadUa(text) {
-    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const parts = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-    meta.ua = parts.length;
     // la lista contiene nomi con "\ " (spazi già escapati) e caratteri speciali: si tolgono gli escape e si rifanno
-    try { badUa = parts.length ? new RegExp(`(?:${parts.map((p) => esc(p.replace(/\\(.)/g, '$1'))).join('|')})`, 'i') : null; } catch { badUa = null; }
+    const parts = text.split(/\r?\n/).map((l) => l.trim().replace(/\\(.)/g, '$1'))
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('__'));
+    meta.ua = parts.length;
+    badUa = publicListRegex(parts);
   }
   function loadAiBots(text) {
-    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const names = aiNames(text);
     meta.aibots = names.length;
-    try { aiExtra = names.length ? new RegExp(`(?:${names.map(esc).join('|')})`, 'i') : null; } catch { aiExtra = null; }
+    aiExtra = publicListRegex(names);
   }
   function loadIps() {
     blockIps.clear();
@@ -578,10 +594,15 @@ export function createGuard({
       ban(ip, 'finto bot dei motori di ricerca', 3600_000);
       return deny(req, res, ip, p, 'finto Googlebot/Bingbot');
     }
-    if (AI_BOT_UA.test(u) || (aiExtra && aiExtra.test(u))) { ban(ip, 'bot IA', 3600_000); return deny(req, res, ip, p, 'bot IA'); }
-    if (SCRIPT_UA.test(u) || (badUa && badUa.test(u))) { ban(ip, 'programma automatico', 1800_000); return deny(req, res, ip, p, 'programma automatico'); }
-    if (!u || u.length < 12) { ban(ip, 'senza user-agent', 1800_000); return deny(req, res, ip, p, 'senza user-agent'); }
+    // liste interne prima: un GPTBot che aggiunge "facebookexternalhit" allo user-agent resta fuori
+    if (AI_BOT_UA.test(u)) { ban(ip, 'bot IA', 3600_000); return deny(req, res, ip, p, 'bot IA'); }
+    if (SCRIPT_UA.test(u)) { ban(ip, 'programma automatico', 1800_000); return deny(req, res, ip, p, 'programma automatico'); }
+    // ammessi prima delle liste pubbliche: quelle contengono anche facebookexternalhit, Applebot,
+    // Bravebot e pezzi di parola che prenderebbero LinkedInBot, Slack e Discord
     if (PREVIEW_BOTS.test(u)) return p.startsWith(cleanApiPrefix) ? deny(req, res, ip, p, 'anteprima su API') : next();
+    if (aiExtra && aiExtra.test(u)) { ban(ip, 'bot IA', 3600_000); return deny(req, res, ip, p, 'bot IA'); }
+    if (badUa && badUa.test(u)) { ban(ip, 'programma automatico', 1800_000); return deny(req, res, ip, p, 'programma automatico'); }
+    if (!u || u.length < 12) { ban(ip, 'senza user-agent', 1800_000); return deny(req, res, ip, p, 'senza user-agent'); }
 
     const isApi = p.startsWith(cleanApiPrefix);
     const isPage = method === 'GET' && !isApi && !STATIC_FILE.test(p);
@@ -629,6 +650,6 @@ export function createGuard({
       return true;
     },
     // esposte per le prove automatiche
-    _test: { okClear, issueClear, powOk, verifyChallengeSig: (c, s) => eqConst(s, hmac('chal|' + c)), makeChal: () => { const c = Date.now() + '.' + b64u(crypto.randomBytes(9)); return { c, s: hmac('chal|' + c) }; }, loadAiBots, aiMatch: (ua) => !!(aiExtra && aiExtra.test(ua)), saveBans, loadBans, bans, maskIp },
+    _test: { okClear, issueClear, powOk, verifyChallengeSig: (c, s) => eqConst(s, hmac('chal|' + c)), makeChal: () => { const c = Date.now() + '.' + b64u(crypto.randomBytes(9)); return { c, s: hmac('chal|' + c) }; }, loadAiBots, aiMatch: (ua) => !!(aiExtra && aiExtra.test(ua)), loadUa, badMatch: (ua) => !!(badUa && badUa.test(ua)), saveBans, loadBans, bans, maskIp },
   };
 }

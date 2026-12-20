@@ -1,6 +1,9 @@
 """Test locali delle funzioni pure Python, senza rete e senza server."""
 
+import asyncio
+import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -14,13 +17,24 @@ types_module = types.ModuleType("starlette.types")
 
 
 class Request:  # pragma: no cover - stub
-    pass
+    def __init__(self, scope):
+        self.scope = scope
+        self.headers = {
+            k.decode("latin-1"): v.decode("latin-1")
+            for k, v in scope.get("headers", [])
+        }
+        self.url = types.SimpleNamespace(path=scope.get("path", "/"))
 
 
 class Response:  # pragma: no cover - stub
     def __init__(self, *args, **kwargs):
         self.args = args
         self.kwargs = kwargs
+        self.status_code = kwargs.get("status_code", 200)
+
+    async def __call__(self, scope, receive, send):
+        await send({"type": "http.response.start", "status": self.status_code, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
 
 
 requests.Request = Request
@@ -219,5 +233,143 @@ class TelegramTest(unittest.TestCase):
         del os.environ["ANTIBOT_PROVA_NUMERO"]
 
 
+
+
+class ListePubblicheTest(unittest.TestCase):
+    """Anteprime e motori ammessi passano prima delle liste pubbliche.
+
+    Le liste di prova contengono proprio i nomi che in quelle vere creano il
+    difetto: facebookexternalhit, Applebot, Bravebot e i pezzi di parola
+    nbot/oBot/Disco.
+    """
+
+    AMMESSI = (
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 "
+        "(KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
+        "facebookcatalog/1.0",
+        "WhatsApp/2.23.20.0",
+        "TelegramBot (like TwitterBot)",
+        "Twitterbot/1.0",
+        "LinkedInBot/1.0 (compatible; Mozilla/5.0; Jakarta Commons-HttpClient/3.1 +http://www.linkedin.com)",
+        "Pinterest/0.2 (+https://www.pinterest.com/bot.html)",
+        "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+        "Discordbot/2.0; +https://discordapp.com",
+        "SkypeUriPreview Preview/0.5",
+        "Mozilla/5.0 (compatible; Applebot/0.1; +http://www.apple.com/go/applebot)",
+        "Bravebot/1.0",
+        "DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)",
+        "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.prima = {
+            "AI_BOTS_FILE": guard.AI_BOTS_FILE,
+            "BAD_UA_FILE": getattr(guard, "BAD_UA_FILE", ""),
+            "_ai": dict(guard._ai),
+            "_bad": dict(getattr(guard, "_bad", {})),
+        }
+        ai_file = os.path.join(self.tmp.name, "ai-bots.txt")
+        bad_file = os.path.join(self.tmp.name, "bad-user-agents.txt")
+        with open(ai_file, "w", encoding="utf-8") as f:
+            f.write("\n".join((
+                "facebookexternalhit", "facebookcatalog", "WhatsApp", "TelegramBot", "Twitterbot",
+                "LinkedInBot", "Pinterest", "Slackbot", "Discordbot", "SkypeUriPreview", "Applebot",
+                "Bravebot", "DuckDuckBot", "YandexBot", "Applebot-Extended", "FacebookBot", "nbot",
+                "GPTBot", "__chiave-interna",
+            )) + "\n")
+        with open(bad_file, "w", encoding="utf-8") as f:
+            f.write("oBot\nDisco\n__programma-interno\n")
+        guard.AI_BOTS_FILE = ai_file
+        guard.BAD_UA_FILE = bad_file
+        guard._ai.update(extra=None, mtime=0.0, at=0.0)
+        if hasattr(guard, "_bad"):
+            guard._bad.update(extra=None, mtime=0.0, at=0.0)
+        guard._load_ai_bots()
+        if hasattr(guard, "_load_bad_ua"):
+            guard._load_bad_ua()
+        guard._bans.clear()
+        guard._ban_why.clear()
+
+    def tearDown(self):
+        guard.AI_BOTS_FILE = self.prima["AI_BOTS_FILE"]
+        guard.BAD_UA_FILE = self.prima["BAD_UA_FILE"]
+        guard._ai.update(self.prima["_ai"])
+        if hasattr(guard, "_bad"):
+            guard._bad.update(self.prima["_bad"])
+        guard._bans.clear()
+        guard._ban_why.clear()
+        self.tmp.cleanup()
+
+    def chiama(self, ip, ua, path="/"):
+        esito = {"passed": False, "status": None}
+
+        async def app(scope, receive, send):
+            esito["passed"] = True
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        async def receive():
+            return {"type": "http.request", "body": b""}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                esito["status"] = message["status"]
+
+        headers = [
+            (b"user-agent", ua.encode()),
+            (b"x-forwarded-for", ip.encode()),
+            (b"accept", b"text/html,application/xhtml+xml"),
+            (b"accept-language", b"it-IT,it;q=0.9"),
+            (b"accept-encoding", b"gzip, br"),
+            (b"sec-fetch-mode", b"navigate"),
+            (b"sec-fetch-site", b"none"),
+            (b"sec-fetch-dest", b"document"),
+        ]
+        scope = {
+            "type": "http", "method": "GET", "path": path, "query_string": b"",
+            "headers": headers, "client": ("198.51.100.250", 12345),
+        }
+        asyncio.run(guard.AntibotMiddleware(app)(scope, receive, send))
+        return esito
+
+    def test_ammessi_pagine_non_api(self):
+        for i, ua in enumerate(self.AMMESSI):
+            ip = f"198.51.100.{100 + i}"
+            pagina = self.chiama(ip, ua)
+            self.assertTrue(pagina["passed"], "deve passare sulla pagina: " + ua)
+            api = self.chiama(ip, ua, "/api/dati")
+            self.assertFalse(api["passed"], "non deve passare sulle API: " + ua)
+            self.assertEqual(api["status"], 403, "API rifiutata con 403: " + ua)
+
+    def test_bot_e_programmi_restano_bloccati(self):
+        bloccati = (
+            "Applebot-Extended/1.0",
+            "FacebookBot/1.0",
+            "meta-externalagent/1.1",
+            "meta-externalfetcher/1.1",
+            "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+            "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+            "GPTBot/1.2 facebookexternalhit/1.1",
+            "nbot/1.0",
+            "oBot/1.0",
+            "Disco/1.0",
+        )
+        for i, ua in enumerate(bloccati):
+            esito = self.chiama(f"203.0.113.{100 + i}", ua)
+            self.assertFalse(esito["passed"], "deve restare bloccato: " + ua)
+            self.assertEqual(esito["status"], 403, "bloccato con 403: " + ua)
+
+    def test_nome_dentro_altra_parola_e_chiavi_interne(self):
+        passano = (
+            "MyLinkedInBotClone/1.0",
+            "RobotDiscoParty/1.0",
+            "__chiave-interna/1.0",
+            "__programma-interno/1.0",
+        )
+        for i, ua in enumerate(passano):
+            esito = self.chiama(f"192.0.2.{100 + i}", ua)
+            self.assertTrue(esito["passed"], "non deve essere bloccato da un pezzo di parola: " + ua)
 if __name__ == "__main__":
     unittest.main()

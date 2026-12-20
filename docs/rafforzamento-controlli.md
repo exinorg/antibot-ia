@@ -85,7 +85,15 @@ engineering, avvisi) sono stati rivisti i casi in cui una regola poteva colpire 
 - in Node una sequenza `%` rovinata nel percorso non lascia codificato tutto il resto;
 - in `alwaysOpen` solo le voci che finiscono con `/` aprono tutto il ramo; le altre valgono per quel
   percorso soltanto;
-- i file `.ts` non sono tra i sorgenti nascosti a runtime: è anche l'estensione dei segmenti video HLS.
+- i file `.ts` non sono tra i sorgenti nascosti a runtime: è anche l'estensione dei segmenti video HLS;
+- le liste pubbliche contengono anche chi deve passare: `facebookexternalhit`, `Applebot` e
+  `Bravebot` stanno nella lista dei bot IA, e nomi corti come `nbot`, `oBot` e `Disco` nella lista dei
+  programmi cattivi prendevano LinkedInBot, Slack (`robots` nello user-agent) e Discordbot. Ora
+  l'ordine è: liste interne scritte a mano, poi anteprime e motori ammessi sulle pagine (mai sulle
+  API), poi liste pubbliche. I nomi pubblici valgono come parola intera e le chiavi `__...` si
+  saltano; lo script nginx toglie gli ammessi dalla mappa generata. `Applebot/` e `Bravebot/` valgono
+  solo con la barra: `Applebot-Extended`, `FacebookBot`, `meta-externalagent`, `meta-externalfetcher`,
+  GPTBot, ClaudeBot e uno user-agent che mescola GPTBot con `facebookexternalhit` restano bloccati.
 
 Restano scelte da conoscere prima di installare:
 
