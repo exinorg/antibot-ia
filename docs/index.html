@@ -101,9 +101,10 @@ to AI tools and that they can open the page themselves in a normal browser.</pre
   <div class="card"><h3>🔑 ssh</h3><p>Solo chiavi, niente root, tre tentativi, sessioni morte chiuse.</p></div>
   <div class="card"><h3>🌐 nginx</h3><p>Mappe per bot IA, scanner e trappole. 403 con la pagina per le IA, 444 agli scanner. Limiti di velocità.</p></div>
   <div class="card"><h3>☁️ Cloudflare</h3><p>IP veri dei visitatori e un server "catch-all" per chi arriva diretto all'IP.</p></div>
-  <div class="card"><h3>🟩 Node · 🐍 Python</h3><p>Middleware senza dipendenze per Express/http e per FastAPI/Starlette.</p></div>
+  <div class="card"><h3>🟩 Node · 🐍 Python</h3><p>Middleware senza dipendenze per Express/http e per FastAPI/Starlette. Trappole riconosciute anche dietro codifiche e sottocartelle; limiti su API, pagine, indirizzi inesistenti e login.</p></div>
   <div class="card"><h3>📄 robots.txt · llms.txt</h3><p>Il divieto scritto, nel formato che i crawler e i modelli leggono.</p></div>
   <div class="card"><h3>🤖 Skill per agenti</h3><p>Claude Code e Codex installano tutto in sicurezza. Gli altri agenti leggono AGENTS.md.</p></div>
+  <div class="card"><h3>➕ In più, se servono</h3><p>Sfida invisibile in JavaScript, blocchi che sopravvivono ai riavvii, anti reverse engineering, avvisi su Telegram (anche solo nelle ondate di blocchi).</p></div>
 </div>
 
 <h2 id="installa">Installazione</h2>
@@ -141,14 +142,22 @@ la protezione blocca <b>il tuo</b> IP per 30–60 minuti. Prova sul server, con 
 <span class="ok">ok</span>   403  finto Googlebot (IP non di Google)
 <span class="ok">ok</span>   403  Chrome senza intestazioni
 <span class="ok">ok</span>   403  trappola /.env
+<span class="ok">ok</span>   403  trappola /.env con doppia codifica
+<span class="ok">ok</span>   403  trappola .git annidata
+<span class="ok">ok</span>   403  trappola WordPress (wp-includes)
+<span class="ok">ok</span>   403  scanner ffuf
+<span class="ok">ok</span>   403  override verso /admin
+<span class="ok">ok</span>   405  metodo TRACE
 <span class="ok">ok</span>   200  robots.txt leggibile anche dai bot
----- 9 riuscite, 0 no</pre>
+<span class="ok">ok</span>   404  source map nascosta
+<span class="ok">ok</span>   404  package.json nascosto
+---- 17 riuscite, 0 no</pre>
 
 <h2>Limiti, detti chiaramente</h2>
 <ul class="clean">
   <li>Un bot che imita perfettamente un browser, da IP puliti e con calma, passa: nessun filtro lato server ferma tutto.</li>
   <li>Il messaggio funziona con gli agenti che rispettano il proprietario del sito: è una regola scritta, non un muro.</li>
-  <li>I blocchi dei middleware stanno in memoria: un riavvio li azzera.</li>
+  <li>In Node i blocchi sopravvivono ai riavvii; in Python serve <code>ANTIBOT_BANS_FILE</code>, altrimenti un riavvio li azzera.</li>
   <li>Le soglie vanno regolate sul tuo traffico.</li>
 </ul>
 
@@ -156,7 +165,8 @@ la protezione blocca <b>il tuo</b> IP per 30–60 minuti. Prova sul server, con 
 <p style="color:var(--muted)">antibot-ia is a layered, production-tested setup that blocks AI crawlers, scrapers and scanners
 while letting humans, DNS-verified Googlebot/Bingbot and chat link previews through: ufw, fail2ban, ssh hardening,
 nginx maps with a 403 page that <b>speaks to AI agents</b>, zero-dependency Node middleware and an ASGI middleware for
-FastAPI/Starlette, robots.txt and llms.txt, plus a skill for Claude Code and Codex and an AGENTS.md for other coding
+FastAPI/Starlette, robots.txt and llms.txt, optional extras (invisible JavaScript challenge, persistent bans, anti
+reverse engineering, Telegram alerts), plus a skill for Claude Code and Codex and an AGENTS.md for other coding
 agents. Never test your public site from your own machine with bot user-agents — you will ban yourself; use
 <code>prove/prova.sh</code> on the server.</p>
 

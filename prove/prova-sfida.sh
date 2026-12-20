@@ -14,12 +14,14 @@ B='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gec
 BR=(-H "x-forwarded-for: $XFF" -A "$B" -H 'accept: text/html,application/xhtml+xml' -H 'accept-language: it-IT,it;q=0.9'
     -H 'accept-encoding: gzip, br' -H 'sec-fetch-mode: navigate' -H 'sec-fetch-site: none' -H 'sec-fetch-dest: document'
     -H 'sec-ch-ua: "Chromium";v="131"')
+T=$(mktemp -d) || exit 1          # file temporanei in una cartella propria, tolta alla fine
+trap 'rm -f "$T/h1" "$T/h2"; rmdir "$T" 2>/dev/null' EXIT
 ok=0; ko=0
 esito() { if [ "$1" = "$2" ]; then ok=$((ok+1)); echo "ok   $3"; else ko=$((ko+1)); echo "NO   $3 (atteso [$2], visto [$1])"; fi; }
 
 # 1) pagina senza lasciapassare -> arriva la sfida (header x-antibot-challenge e corpo "verifica")
-page=$(curl -s -D /tmp/sfida-h "${BR[@]}" "$URL/")
-hdr=$(tr -d '\r' < /tmp/sfida-h)
+page=$(curl -s -D "$T/h1" "${BR[@]}" "$URL/")
+hdr=$(tr -d '\r' < "$T/h1")
 esito "$(grep -ciE '^x-antibot-challenge: 1' <<<"$hdr")" "1" "la pagina senza lasciapassare riceve la sfida"
 esito "$(grep -ci 'verifica di sicurezza' <<<"$page")" "1" "la sfida contiene il testo di attesa"
 
@@ -45,8 +47,8 @@ esito "$code" "302" "la verifica risponde con un redirect"
 esito "$([ -n "$cookie" ] && echo si)" "si" "la verifica consegna il lasciapassare (cookie)"
 
 # 4) con il lasciapassare la pagina si apre davvero (200, contenuto vero, niente sfida)
-body=$(curl -s -D /tmp/sfida-h2 "${BR[@]}" -H "cookie: $cookie" "$URL/")
-hdr2=$(tr -d '\r' < /tmp/sfida-h2)
+body=$(curl -s -D "$T/h2" "${BR[@]}" -H "cookie: $cookie" "$URL/")
+hdr2=$(tr -d '\r' < "$T/h2")
 esito "$(grep -ciE '^x-antibot-challenge' <<<"$hdr2")" "0" "con il lasciapassare non arriva più la sfida"
 esito "$(grep -ci 'persona' <<<"$body")" "1" "con il lasciapassare si vede la pagina vera"
 

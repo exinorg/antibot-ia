@@ -13,6 +13,8 @@ for d in "${DESTS[@]}"; do
   mkdir -p "$d"
   cp "$SRC/skill/antibot-ia/SKILL.md" "$d/"
   cp -r "$SRC/nginx" "$SRC/node" "$SRC/python" "$SRC/firewall" "$SRC/pagine" "$SRC/prove" "$d/"
+  mkdir -p "$d/docs"                      # la nota sul rafforzamento, citata nella skill
+  cp "$SRC/docs/rafforzamento-controlli.md" "$d/docs/"
   echo "installata in $d"
 done
 echo "Claude Code: la trovi con /antibot-ia (o la usa da sola quando serve). Codex: riavvialo per vederla."

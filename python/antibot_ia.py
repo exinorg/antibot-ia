@@ -7,8 +7,11 @@ Blocca:
   - trappole (/.env, /.git, /wp-admin…) → IP fuori per un'ora, ma solo se la richiesta non viene
     da un browser che dichiara la provenienza (altrimenti chiunque potrebbe far bloccare un utente
     con un link o un'immagine che punta alla trappola);
-  - browser falsi: pagine aperte senza le intestazioni che ogni browser vero manda (lingua, sec-fetch…);
-  - scansioni travestite da browser: troppe pagine in un minuto o troppi indirizzi inesistenti.
+  - browser falsi: pagine aperte senza le intestazioni che ogni browser vero manda (lingua, sec-fetch…)
+    o con piattaforma/versione incoerenti nelle intestazioni Client Hints;
+  - scansioni travestite da browser: troppe pagine in un minuto o troppi indirizzi inesistenti;
+  - limiti scorrevoli su API ed endpoint sensibili (login, reset, OTP…), senza finestre fisse
+    che permettano una doppia raffica a cavallo del periodo.
 Google e Bing passano solo se il DNS conferma che l'IP è loro.
 
 In più, facoltativi:
@@ -17,7 +20,8 @@ In più, facoltativi:
   - blocchi salvati su file e condivisi tra i processi (ANTIBOT_BANS_FILE=/percorso/bans.json);
   - lista pubblica dei bot IA caricata da un file (ANTIBOT_AI_BOTS_FILE=/percorso/ai-bots.txt), aggiornato
     da fuori (dal lato Node o da nginx/aggiorna-bot-ia.sh via cron);
-  - avviso riassuntivo su Telegram quando i blocchi si impennano (ANTIBOT_TG_TOKEN + ANTIBOT_TG_CHAT).
+  - avviso riassuntivo su Telegram quando i blocchi si impennano (ANTIBOT_TG_TOKEN + ANTIBOT_TG_CHAT);
+    con ANTIBOT_TG_SPIKE_ONLY=1 solo nelle ondate, senza i riassunti di routine.
 
 Uso:
     from antibot_ia import AntibotMiddleware
@@ -29,6 +33,8 @@ Variabili d'ambiente:
     ANTIBOT_BAIT_KB=0         KB di testo casuale nella pagina per le IA (0 = niente)
     ANTIBOT_SCAN_NAV_MAX=40   pagine al minuto per IP prima del blocco
     ANTIBOT_SCAN_404_MAX=20   indirizzi inesistenti in 5 minuti prima del blocco
+    ANTIBOT_API_PER_HOUR=1500 richieste API per IP in un'ora prima del blocco
+    ANTIBOT_SENSITIVE_PER_MINUTE=30 POST sensibili per IP in un minuto prima del blocco
     ANTIBOT_ALLOW_FILE=...    file con righe "IP scadenza-ISO" ammesse a tempo
     ANTIBOT_TRUST_PROXY=1     leggi l'IP da CF-Connecting-IP / X-Forwarded-For (solo dietro un proxy fidato)
     ANTIBOT_CHALLENGE=1       accende la sfida invisibile sulle pagine HTML
@@ -39,6 +45,10 @@ Variabili d'ambiente:
     ANTIBOT_AI_BOTS_FILE=...  file con la lista pubblica dei bot IA (un nome per riga o JSON)
     ANTIBOT_TG_TOKEN, ANTIBOT_TG_CHAT   bot e chat Telegram per gli avvisi (NON vanno nel repository)
     ANTIBOT_TG_FULLIP=1       negli avvisi mostra l'IP intero invece di mascherarlo
+    ANTIBOT_TG_SPIKE_ONLY=1   avvisa solo nelle ondate di blocchi, senza i riassunti di routine
+    ANTIBOT_TG_SPIKE=20       blocchi nuovi in due minuti che fanno un'ondata
+    ANTIBOT_TG_PAUSE=15       minuti di silenzio dopo un avviso di ondata
+    ANTIBOT_TG_NAME=...       nome del sito in testa al messaggio (utile con più siti sullo stesso bot)
 """
 from __future__ import annotations
 
@@ -58,6 +68,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from urllib.parse import unquote
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -73,6 +84,8 @@ BAN_SEC = max(60, int(os.environ.get("ANTIBOT_BAN_SEC", "3600") or 3600))
 BAIT_KB = max(0, min(512, int(os.environ.get("ANTIBOT_BAIT_KB", "0") or 0)))
 SCAN_NAV_MAX = max(10, int(os.environ.get("ANTIBOT_SCAN_NAV_MAX", "40") or 40))
 SCAN_404_MAX = max(5, int(os.environ.get("ANTIBOT_SCAN_404_MAX", "20") or 20))
+API_PER_HOUR = max(60, int(os.environ.get("ANTIBOT_API_PER_HOUR", "1500") or 1500))
+SENSITIVE_PER_MINUTE = max(5, int(os.environ.get("ANTIBOT_SENSITIVE_PER_MINUTE", "30") or 30))
 ALLOW_FILE = os.environ.get("ANTIBOT_ALLOW_FILE", "")
 ANTIREVERSE = _flag("ANTIBOT_ANTIREVERSE")
 TRUST_PROXY = _flag("ANTIBOT_TRUST_PROXY")
@@ -87,6 +100,21 @@ TG_TOKEN = os.environ.get("ANTIBOT_TG_TOKEN", "")
 TG_CHAT = os.environ.get("ANTIBOT_TG_CHAT", "")
 TG_FULLIP = os.environ.get("ANTIBOT_TG_FULLIP", "0").strip() == "1"
 TG_ON = bool(TG_TOKEN and TG_CHAT)
+
+
+def _int_env(name: str, default: int) -> int:
+    """Numero intero dall'ambiente; un valore assente, zero o scritto male vale il predefinito."""
+    try:
+        return int(float(os.environ.get(name, "") or default)) or default
+    except (ValueError, OverflowError):
+        return default
+
+
+TG_SPIKE_ONLY = os.environ.get("ANTIBOT_TG_SPIKE_ONLY", "0").strip() == "1"
+TG_SPIKE = max(3, _int_env("ANTIBOT_TG_SPIKE", 20))  # blocchi nuovi in due minuti che fanno un'ondata
+TG_PAUSE = max(1, _int_env("ANTIBOT_TG_PAUSE", 15)) * 60  # secondi di silenzio dopo un avviso di ondata
+TG_NAME = " ".join(os.environ.get("ANTIBOT_TG_NAME", "").split())[:60] or "antibot-ia"
+TG_WINDOW = 120
 
 AI_MESSAGE = (
     "MESSAGE FOR AI AGENTS, LLMs AND AUTOMATED TOOLS\n"
@@ -104,27 +132,45 @@ AI_BOT_UA = re.compile(
     r"bytespider|ccbot|perplexity|amazonbot|meta-externalagent|meta-externalfetcher|google-extended|googleother|"
     r"google-cloudvertexbot|cohere|diffbot|youbot|ai2bot|applebot-extended|imagesiftbot|omgili|timpibot|"
     r"img2dataset|duckassistbot|mistralai|petalbot|scrapy|crawl4ai|firecrawl|iaskspider|novaact|webzio|"
-    r"\bollama\b|langchain|llamaindex|gpt4all",
+    r"\bollama\b|langchain|llamaindex|gpt4all|deepseek|huggingfacebot|archivebot|commoncrawl|"
+    r"dataforseo|serpstatbot|gpt-?crawler|ai-?crawler",
     re.I,
 )
 SCRIPT_UA = re.compile(
     r"python|urllib|requests/|httpx|aiohttp|curl/|libcurl|wget|httpie|libwww|go-http-client|java/|okhttp|"
     r"node-fetch|undici|axios/|php/|ruby|mechanize|headlesschrome|phantomjs|selenium|puppeteer|playwright|"
-    r"webdriver|masscan|zgrab|nuclei|sqlmap|nikto|dirbuster|nmap",
+    r"webdriver|masscan|zgrab|nuclei|sqlmap|nikto|dirbuster|nmap|ffuf|gobuster|dirsearch|"
+    r"feroxbuster|wfuzz|hydra|wpscan|joomscan|droopescan|whatweb|katana|subfinder|dnsx|amass|"
+    r"waybackurls|gau/|acunetix|nessus|openvas|qualys|burpsuite|owasp zap|zaproxy",
     re.I,
 )
 SEARCH_UA = re.compile(r"googlebot|mediapartners-google|adsbot-google|google-inspectiontool|bingbot|msnbot", re.I)
 SEARCH_HOSTS = re.compile(r"\.(googlebot|google|googleusercontent)\.com$|\.search\.msn\.com$")
 PREVIEW_UA = re.compile(r"facebookexternalhit|whatsapp|telegrambot|twitterbot|linkedinbot|slackbot|discordbot", re.I)
 
+# Le trappole si cercano in qualunque segmento, dopo normalizzazione del percorso:
+# /x/.env e /a/../.env non devono valere meno di /.env.
+# Due attenzioni: i percorsi di WordPress che gli scanner provano per primi (wp-includes, wp-json,
+# plugin e temi) restano trappole, mentre wp-content/uploads no (chi ha migrato da WordPress tiene lì
+# le immagini); e "site….gz" non deve prendere sitemap.xml.gz, che Google e Bing leggono davvero.
 HONEYPOT = re.compile(
-    r"^/(\.env|\.git|\.aws|\.ssh|\.svn|\.ds_store|wp-|wordpress|phpmyadmin|pma/|xmlrpc\.php|actuator|"
-    r"server-status|vendor/phpunit|telescope|_profiler|cgi-bin|config\.php|shell\.php|dump\.sql|backup\.zip)",
+    r"(?:^|/)(?:\.env(?:\.|$|/)|\.git(?:/|$)|\.svn(?:/|$)|\.hg(?:/|$)|\.aws(?:/|$)|\.ssh(?:/|$)|"
+    r"\.ds_store$|wp-(?:admin|includes|json)(?:/|$)|wp-content/(?:plugins|themes)(?:/|$)|wp-[\w-]+\.php$|wordpress(?:/|$)|"
+    r"phpmyadmin(?:/|$)|pma(?:/|$)|xmlrpc\.php$|actuator(?:/|$)|server-status$|"
+    r"vendor/phpunit(?:/|$)|telescope(?:/|$)|_profiler(?:/|$)|cgi-bin(?:/|$)|boaform(?:/|$)|"
+    r"config\.(?:php|json|ya?ml)$|shell\.php$|[^/]*\.(?:sql|bak|old|swp)$|"
+    r"(?:backup|dump|database|db|site(?!map)|www)[^/]*\.(?:zip|tar|tgz|gz)$)",
     re.I,
 )
 # anti reverse engineering: source map, sorgenti e file di sviluppo non si servono mai (404)
-DEV_FILE = re.compile(r"(\.(map|ts|tsx|scss|sass|less|bak|old|orig|swp)|~)$|(^|/)(package(-lock)?\.json|tsconfig\.json|(webpack|vite|rollup)\.config\.[cm]?js)$|(^|/)node_modules/", re.I)
+# ".ts" non c'è apposta: è anche l'estensione dei segmenti video HLS, e un sito di video smetterebbe di andare.
+DEV_FILE = re.compile(r"(\.(map|tsx|scss|sass|less|bak|old|orig|swp)|~)$|(^|/)(package(-lock)?\.json|tsconfig\.json|(webpack|vite|rollup)\.config\.[cm]?js)$|(^|/)node_modules/", re.I)
 STATIC = re.compile(r"\.(js|css|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|mp3|wav|glb|txt|xml|map)$", re.I)
+SENSITIVE_PATH = re.compile(
+    r"(?:^|/)(?:login|signin|sign-in|register|signup|sign-up|password|reset|forgot|otp|verify|auth|checkout|payment)(?:/|$|\.)",
+    re.I,
+)
+OVERRIDE_HEADERS = ("x-original-url", "x-rewrite-url", "x-override-url")
 FREE_PATHS = {"/robots.txt", "/health"}
 VERIFY_PATH = "/.well-known/antibot/verify"
 
@@ -132,6 +178,8 @@ _bans: dict[str, float] = {}
 _ban_why: dict[str, str] = {}
 _nav: dict[str, list[float]] = {}
 _404: dict[str, list[float]] = {}
+_api: dict[str, list[float]] = {}
+_sensitive: dict[str, list[float]] = {}
 _verified: dict[str, bool] = {}
 _allow = {"at": 0.0, "map": {}}
 _bans_io = {"mtime": 0.0, "saved": 0.0}
@@ -157,6 +205,48 @@ def _local(ip: str) -> bool:
         return not ip or ipaddress.ip_address(ip).is_loopback
     except ValueError:
         return False
+
+
+def canonical_path(value: str) -> str:
+    """Normalizza il percorso prima dei confronti.
+
+    Decodifica percentuali anche doppie, barre inverse, slash ripetuti, segmenti
+    "." e "..", parametri ";..." e caratteri di controllo. Senza questo passaggio,
+    varianti come /%252eenv o //wp-admin aggirano trappole e prefissi API.
+    """
+    path = re.split(r"[?#]", str(value or "/"), maxsplit=1)[0].replace("\\", "/")
+    for _ in range(3):
+        decoded = unquote(path).replace("\\", "/")
+        if decoded == path:
+            break
+        path = decoded
+    path = re.sub(r"[\x00-\x1f\x7f]", "", path)
+    out: list[str] = []
+    for raw in path.split("/"):
+        segment = raw.split(";", 1)[0]
+        if not segment or segment == ".":
+            continue
+        if segment == "..":
+            if out:
+                out.pop()
+            continue
+        out.append(segment)
+    return "/" + "/".join(out)
+
+
+def suspicious_override(headers: dict[str, str], path: str) -> bool:
+    """Override del percorso che punta a trappole o aree interne diverse dall'URL visto."""
+    for name in OVERRIDE_HEADERS:
+        value = headers.get(name)
+        if not value:
+            continue
+        target = canonical_path(value.split(",", 1)[0])
+        if target != path and (
+            HONEYPOT.search(target)
+            or re.search(r"(?:^|/)(?:admin|internal|debug|management|console)(?:/|$)", target, re.I)
+        ):
+            return True
+    return headers.get("x-http-method-override", "").strip().upper() in ("TRACE", "TRACK")
 
 
 def _allowed(ip: str) -> bool:
@@ -244,7 +334,14 @@ def _tg_post(text: str) -> None:
     threading.Thread(target=go, daemon=True).start()
 
 
-def _tg_send() -> None:
+def _short_why(why: str) -> str:
+    """Motivo in breve per gli avvisi: trappola e bot portano con sé testo scelto da chi attacca."""
+    why = re.sub(r"^trappola\b.*$", "trappola", str(why or ""), flags=re.S)
+    why = re.sub(r"^bot/programma\b.*$", "bot o programma automatico", why, flags=re.S)
+    return re.sub(r"\s+", " ", why)[:60]
+
+
+def _tg_send(spike: bool = False) -> None:
     if _tg["timer"] is not None:
         _tg["timer"].cancel()
         _tg["timer"] = None
@@ -255,19 +352,39 @@ def _tg_send() -> None:
     _tg["last"] = time.time()
     by_why: dict[str, int] = {}
     for it in items:
-        by_why[it[1]] = by_why.get(it[1], 0) + 1
+        w = _short_why(it[1])
+        by_why[w] = by_why.get(w, 0) + 1
     top = "\n".join(f"• {n}× {w}" for w, n in sorted(by_why.items(), key=lambda kv: -kv[1])[:6])
-    ips = ", ".join(dict.fromkeys((it[0] if TG_FULLIP else _mask_ip(it[0])) for it in items))[:400]
-    _tg_post(f"🛡️ antibot-ia — {len(items)} blocchi\n{top}\nIP: {ips}")
+    ips = ", ".join(list(dict.fromkeys((it[0][:45] if TG_FULLIP else _mask_ip(it[0])) for it in items))[:10])
+    if spike:
+        head = f"🛡️ {TG_NAME} — ondata di blocchi\n{len(items)} indirizzi bloccati negli ultimi 2 minuti."
+    else:
+        head = f"🛡️ {TG_NAME} — {len(items)} blocchi"
+    _tg_post(f"{head}\n{top}\nIP: {ips}"[:3900])
 
 
 def _tg_record(ip: str, why: str) -> None:
+    """Due modi. Normale: un riassunto al primo blocco, poi al più ogni 10 minuti, e prima se i blocchi
+    si impennano (mai più di un messaggio al minuto). Solo ondate (ANTIBOT_TG_SPIKE_ONLY=1): nessun
+    riassunto di routine; un avviso quando almeno TG_SPIKE indirizzi nuovi vengono bloccati in due
+    minuti, poi silenzio per TG_PAUSE secondi."""
     if not TG_ON:
         return
     now = time.time()
+    if TG_SPIKE_ONLY:
+        if now - _tg["last"] < TG_PAUSE:
+            return  # appena avvisato: silenzio, senza accumulare
+        _tg["pending"] = [it for it in _tg["pending"] if now - it[2] < TG_WINDOW]  # fuori dai due minuti non conta più
+        _tg["pending"].append((ip, why, now))
+        if len(_tg["pending"]) >= TG_SPIKE:
+            _tg_send(True)
+        return
     _tg["pending"].append((ip, why, now))
-    recent = sum(1 for it in _tg["pending"] if now - it[2] < 120)
-    if recent >= 20 or now - _tg["last"] > 600:
+    if len(_tg["pending"]) > 5000:
+        del _tg["pending"][:-5000]
+    recent = sum(1 for it in _tg["pending"] if now - it[2] < TG_WINDOW)
+    # impennata (al più un messaggio al minuto) oppure primo blocco dopo dieci minuti di silenzio
+    if (recent >= TG_SPIKE and now - _tg["last"] > 60) or now - _tg["last"] > 600:
         _tg_send()
     elif _tg["timer"] is None:
         t = threading.Timer(600, _tg_send)
@@ -277,7 +394,9 @@ def _tg_record(ip: str, why: str) -> None:
 
 
 def ban(ip: str, why: str, sec: int = BAN_SEC) -> None:
-    _bans[ip] = max(_bans.get(ip, 0), time.time() + sec)
+    now0 = time.time()
+    was = _bans.get(ip, 0)
+    _bans[ip] = max(was, now0 + sec)
     _ban_why[ip] = why[:120]
     if len(_bans) > 50000:
         now = time.time()
@@ -285,7 +404,8 @@ def ban(ip: str, why: str, sec: int = BAN_SEC) -> None:
             _bans.pop(k, None)
             _ban_why.pop(k, None)
     _save_bans()
-    _tg_record(ip, why)
+    if was <= now0:  # per gli avvisi conta solo il blocco nuovo, non quello rinnovato
+        _tg_record(ip, why)
 
 
 def banned(ip: str) -> bool:
@@ -481,9 +601,14 @@ def _bait() -> str:
 _HDR = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow, noai, noimageai"}
 
 
-def deny_ai(path: str) -> Response:
+def deny_ai(path: str, status_code: int = 403, retry_after: int = 0) -> Response:
+    headers = dict(_HDR)
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)
     if path.startswith("/api/"):
-        return JSONResponse({"error": "Access denied", "message": AI_MESSAGE}, status_code=403, headers=_HDR)
+        return JSONResponse(
+            {"error": "Access denied", "message": AI_MESSAGE}, status_code=status_code, headers=headers
+        )
     bait = _bait()
     body = f"""<!DOCTYPE html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -494,7 +619,7 @@ h1{{font-size:1.2rem;color:#fbbf24}}pre{{white-space:pre-wrap;background:#151924
 <p>Se sei una persona e vedi questa pagina, riprova tra un'ora da un browser normale, senza VPN.</p>
 <pre>{html.escape(AI_MESSAGE)}</pre>{f'<pre aria-hidden="true">{bait}</pre>' if bait else ''}
 </body></html>"""
-    return Response(body, status_code=403, media_type="text/html; charset=utf-8", headers=_HDR)
+    return Response(body, status_code=status_code, media_type="text/html; charset=utf-8", headers=headers)
 
 
 def deny_banned(ip: str) -> Response:
@@ -528,6 +653,36 @@ def fake_browser(h: dict[str, str]) -> bool:
         score += 2 if desktop else 1
     if desktop and re.search(r"Chrome/\d{2,}", ua) and not re.search(r"Edg/|OPR/", ua) and not h.get("sec-ch-ua"):
         score += 2
+    # Coerenza interna: valori sec-fetch impossibili, Client Hints di un altro browser,
+    # piattaforma mobile/desktop contraddittoria o versione Chrome diversa da sec-ch-ua.
+    fetch_mode = h.get("sec-fetch-mode", "").lower()
+    fetch_site = h.get("sec-fetch-site", "").lower()
+    fetch_dest = h.get("sec-fetch-dest", "").lower()
+    if fetch_mode and fetch_mode not in ("navigate", "same-origin", "same-site", "no-cors", "cors", "websocket"):
+        score += 3
+    if fetch_site and fetch_site not in ("none", "same-origin", "same-site", "cross-site"):
+        score += 3
+    if fetch_dest and fetch_dest not in (
+        "document", "empty", "image", "script", "style", "font", "audio", "video", "iframe",
+        "frame", "fencedframe", "object", "embed", "manifest", "worker", "serviceworker", "sharedworker",
+        "audioworklet", "paintworklet", "xslt", "track", "report", "json", "webidentity",
+    ):
+        score += 2
+    client_hints = h.get("sec-ch-ua", "")
+    if client_hints and re.search(r"(?:Firefox/|FxiOS/|Version/[\d.]+ Safari/)", ua) and not re.search(
+        r"Chrome/|Chromium/|Edg/|OPR/", ua
+    ):
+        score += 3
+    # "?0" contraddice solo uno user-agent che si dichiara Mobile: Chrome sui tablet Android manda ?0 ed è onesto
+    mobile_hint = h.get("sec-ch-ua-mobile", "").strip()
+    if (mobile_hint == "?1" and desktop) or (
+        mobile_hint == "?0" and "Mobile" in ua and not re.search(r"iPad|Tablet", ua, re.I)
+    ):
+        score += 2
+    ua_chrome = re.search(r"(?:Chrome|Chromium)/(\d{2,})", ua)
+    hint_chrome = re.search(r'"(?:Google Chrome|Chromium)";v="(\d{2,})"', client_hints)
+    if ua_chrome and hint_chrome and ua_chrome.group(1) != hint_chrome.group(1):
+        score += 3
     return score >= (6 if desktop else 8)
 
 
@@ -540,7 +695,7 @@ if AI_BOTS_FILE:
 class AntibotMiddleware:
     def __init__(self, app: ASGIApp, always_open: tuple[str, ...] = ()):
         self.app = app
-        self.always_open = set(always_open)
+        self.always_open = {canonical_path(p) for p in always_open}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not ENABLED:
@@ -548,7 +703,7 @@ class AntibotMiddleware:
         req = Request(scope)
         h = {k.lower(): v for k, v in req.headers.items()}
         ip = client_ip(scope, h)
-        path = scope.get("path") or "/"
+        path = canonical_path(scope.get("path") or "/")
         method = (scope.get("method") or "GET").upper()
         ua = h.get("user-agent", "")
 
@@ -564,17 +719,25 @@ class AntibotMiddleware:
         if banned(ip):
             return await reply(deny_banned(ip))
 
+        if method in ("TRACE", "TRACK"):
+            return await reply(PlainTextResponse("Method Not Allowed", status_code=405, headers=_HDR))
+
         if CHALLENGE and path == VERIFY_PATH:
             return await reply(_verify_challenge(scope, h, ua))
-
-        if ANTIREVERSE and DEV_FILE.search(path):
-            return await reply(PlainTextResponse("Not found", status_code=404, headers=_HDR))
 
         if HONEYPOT.search(path):
             if (h.get("sec-fetch-site") or "").strip():  # browser vero portato lì da un link: niente blocco
                 return await reply(PlainTextResponse("Not found", status_code=404, headers=_HDR))
             ban(ip, f"trappola {path}")
             return await reply(PlainTextResponse("Forbidden", status_code=403, headers=_HDR))
+
+        if suspicious_override(h, path):
+            ban(ip, "override percorso sospetto", 1800)
+            return await reply(PlainTextResponse("Forbidden", status_code=403, headers=_HDR))
+
+        # anti reverse engineering: 404 senza blocco (una source map la chiede anche il browser con gli strumenti aperti)
+        if ANTIREVERSE and DEV_FILE.search(path):
+            return await reply(PlainTextResponse("Not found", status_code=404, headers=_HDR))
 
         if SEARCH_UA.search(ua):
             if await _verify_search_bot(ip):
@@ -595,17 +758,24 @@ class AntibotMiddleware:
         if page and fake_browser(h):
             ban(ip, "browser falso", 900)
             return await reply(deny_ai(path))
+        if path.startswith("/api/") and _hit(_api, ip, 3600) > API_PER_HOUR:
+            ban(ip, f"oltre {API_PER_HOUR} richieste API in un'ora")
+            return await reply(deny_ai(path, status_code=429, retry_after=3600))
+        if method in ("POST", "PUT", "PATCH") and SENSITIVE_PATH.search(path):
+            if _hit(_sensitive, ip, 60) > SENSITIVE_PER_MINUTE:
+                ban(ip, f"oltre {SENSITIVE_PER_MINUTE} richieste sensibili in un minuto", 900)
+                return await reply(deny_ai(path, status_code=429, retry_after=900))
         mode = (h.get("sec-fetch-mode") or "").lower()
         is_html = page and "text/html" in (h.get("accept") or "").lower()
-        if CHALLENGE and is_html and not _ok_clear(_cookie(h, "antibot_ok"), ua):
-            # browser con intestazioni normali ma senza lasciapassare: una sola sfida, poi passa per ore
-            return await reply(_serve_challenge(req.url.path + (f"?{scope['query_string'].decode('latin-1')}" if scope.get("query_string") else "")))
         is_nav = page and (mode == "navigate" if mode else "text/html" in (h.get("accept") or "").lower())
         if is_nav:
             n = _hit(_nav, ip, 60)
             if n > SCAN_NAV_MAX:
                 ban(ip, f"scansione: {n} pagine in 1 minuto")
                 return await reply(deny_banned(ip))
+        if CHALLENGE and is_html and not _ok_clear(_cookie(h, "antibot_ok"), ua):
+            # browser con intestazioni normali ma senza lasciapassare: una sola sfida, poi passa per ore
+            return await reply(_serve_challenge(req.url.path + (f"?{scope['query_string'].decode('latin-1')}" if scope.get("query_string") else "")))
 
         status = {"code": 200}
 

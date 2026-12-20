@@ -32,7 +32,9 @@ python prove/unita.py                               # funzioni interne Python (n
 
 cd node && node esempio.js &                        # porta 3000
 cd python && uvicorn esempio:app --port 8000 &      # porta 8000 (pip install fastapi uvicorn)
-./prove/prova.sh http://127.0.0.1:3000              # 11 prove, devono riuscire tutte
+./prove/prova.sh http://127.0.0.1:3000              # 17 prove, devono riuscire tutte
+node --test prove/test-guard.mjs                    # middleware Node (niente rete)
+python3 -m unittest prove/test_antibot.py -v        # funzioni pure Python (non serve Starlette)
 
 # sfida invisibile end-to-end (server avviato con la sfida accesa e difficoltà bassa):
 ANTIBOT_CHALLENGE=1 ANTIBOT_CHALLENGE_POW=1 ANTIBOT_SECRET=prova node node/esempio.js &

@@ -36,10 +36,11 @@ browser normali. antibot-ia la rende una regola:
 
 - **Bot IA dichiarati** (GPTBot, ClaudeBot, PerplexityBot, Bytespider, CCBot, Meta, Amazonbot…) → 403 con il messaggio per le IA, IP fuori per un'ora.
 - **Programmi** (curl, python-requests, headless Chrome, Playwright, Selenium, scanner) → fuori per 30 minuti.
-- **Browser falsi**: un "Chrome" che non manda le intestazioni di ogni browser vero (lingua, `sec-fetch-*`, `sec-ch-ua`…) → fuori.
+- **Browser falsi**: un "Chrome" che non manda le intestazioni di ogni browser vero (lingua, `sec-fetch-*`, `sec-ch-ua`…) o dichiara piattaforma/versione incoerenti → fuori.
 - **Finti Googlebot/Bingbot** → controllo DNS inverso e diretto: passa solo il vero Google/Bing.
-- **Trappole**: chi cerca `/.env`, `/.git`, `/wp-admin`, `phpmyadmin`… viene bloccato.
-- **Scansioni**: troppe pagine al minuto, troppi indirizzi inesistenti, troppe richieste API all'ora.
+- **Trappole normalizzate**: chi cerca `/.env`, `/.git`, `/wp-admin`, `phpmyadmin`… viene bloccato anche con doppia codifica, slash doppi, segmenti `..` o percorso annidato.
+- **Override sospetti**: intestazioni che provano a far vedere al filtro un URL e all'app un altro vengono bloccate e rimosse dal proxy.
+- **Scansioni e limiti scorrevoli**: troppe pagine al minuto, troppi 404, troppe API all'ora o troppi POST a login/reset/OTP → `429` e blocco temporaneo.
 - **Liste nere IP** pubbliche aggiornate ogni 6 ore ([stamparm/ipsum](https://github.com/stamparm/ipsum) livello 3, [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/)) e la lista dei [bad bots di mitchellkrogza](https://github.com/mitchellkrogza/nginx-ultimate-bad-bot-blocker).
 
 Passano sempre: le persone, Google e Bing verificati (anche AdSense), le anteprime dei link di
@@ -80,7 +81,8 @@ alla pagina, così leggerla costa token a chi insiste (spento di default).
 | 🐍 Python | [`python/antibot_ia.py`](python/antibot_ia.py) | middleware ASGI per FastAPI / Starlette |
 | 📄 Pagine | [`pagine/`](pagine) | `antibot-ia.html`, `robots.txt`, `llms.txt` |
 | 🧩 Anti reverse engineering | [`antireverse/offusca.mjs`](antireverse/offusca.mjs) + [`nginx/snippets/antireverse.conf`](nginx/snippets/antireverse.conf) | JavaScript offuscato, niente source map, sorgenti e file di sviluppo mai online (404) |
-| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh), [`prove/prova-sfida.sh`](prove/prova-sfida.sh), [`prove/unita.mjs`](prove/unita.mjs), [`prove/unita.py`](prove/unita.py) | prove contro l'app (IP finti), prove di unità e prova della sfida |
+| 🧪 Prove | [`prove/prova.sh`](prove/prova.sh), [`prove/prova-sfida.sh`](prove/prova-sfida.sh), [`prove/test-guard.mjs`](prove/test-guard.mjs), [`prove/test_antibot.py`](prove/test_antibot.py), [`prove/unita.mjs`](prove/unita.mjs), [`prove/unita.py`](prove/unita.py) | prove contro l'app locale con IP finti, prove di unità Node e Python, prova della sfida |
+| 🛡️ Rafforzamento | [`docs/rafforzamento-controlli.md`](docs/rafforzamento-controlli.md) | bypass, fingerprint, rate-limit, attribuzione, falsi positivi controllati e prove sicure |
 | 🤖 Agenti | [`skill/antibot-ia/SKILL.md`](skill/antibot-ia/SKILL.md), [`AGENTS.md`](AGENTS.md) | skill per Claude Code e Codex, istruzioni per gli altri agenti |
 
 ## 🧩 Anti reverse engineering
@@ -102,6 +104,10 @@ node offusca.mjs ../mio-sito/public ../mio-sito/public-offuscato --dominio examp
 Servi `public-offuscato/` e tieni `public/` solo in locale. Rifallo dopo ogni modifica al JavaScript.
 In nginx aggiungi `include snippets/antireverse.conf;` in ogni `server{}`: source map, sorgenti e
 file di sviluppo rispondono 404 anche se per sbaglio finiscono sul server.
+
+Una nota sui file `.ts`: lo script non li copia (li tratta da sorgenti TypeScript), mentre nginx e i
+middleware li servono, perché `.ts` è anche l'estensione dei segmenti video HLS. Se nella cartella
+hai video HLS, copiali a parte.
 
 **Limiti, detti chiaramente:** l'offuscamento rende molto più lungo e costoso capire e copiare il codice,
 ma non lo rende impossibile; quello che conta davvero (chiavi, prezzi, regole) va tenuto sul server, mai nel browser.
@@ -139,9 +145,12 @@ app.use(guard.middleware);          // prima di tutte le altre route
 // guard.info()  → statistiche e ultimi blocchi    guard.unbanAll()  → sblocca tutti
 ```
 
-Opzioni: `basePath`, `apiPrefix` (`/api/`), `alwaysOpen`, `apiPerHour` (1500), `baitKb` (0), `message`,
+Opzioni: `basePath`, `apiPrefix` (`/api/`), `alwaysOpen` (una voce che finisce con `/` apre tutto il ramo,
+le altre solo quel percorso), `apiPerHour` (1500), `scanNavMax` (120 pagine/minuto), `scan404Max` (30/5 minuti),
+`sensitivePerMinute` (30 POST sensibili/minuto), `trustProxy` (true), `refreshLists` (true), `baitKb` (0), `message`,
 `antiReverse` (true: source map e file di sviluppo → 404; `ANTIBOT_ANTIREVERSE=0` lo spegne).
-`ANTIBOT=0` spegne tutto. In più, facoltative: `challenge`, `secret`, `challengePow`, `challengeTtlH`,
+`ANTIBOT=0` spegne tutto. Se l'app è esposta direttamente senza proxy fidato, imposta `trustProxy:false`.
+In più, facoltative: `challenge`, `secret`, `challengePow`, `challengeTtlH`,
 `persist`, `aiList`, `telegram` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
 
 ### Python (FastAPI / Starlette)
@@ -152,7 +161,8 @@ app.add_middleware(AntibotMiddleware, always_open=("/contatti.html",))
 ```
 
 Variabili: `ANTIBOT`, `ANTIBOT_BAN_SEC`, `ANTIBOT_BAIT_KB`, `ANTIBOT_SCAN_NAV_MAX`,
-`ANTIBOT_SCAN_404_MAX`, `ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`, `ANTIBOT_ANTIREVERSE` (1: source map e file di sviluppo → 404).
+`ANTIBOT_SCAN_404_MAX`, `ANTIBOT_API_PER_HOUR`, `ANTIBOT_SENSITIVE_PER_MINUTE`,
+`ANTIBOT_ALLOW_FILE`, `ANTIBOT_TRUST_PROXY`, `ANTIBOT_ANTIREVERSE` (1: source map e file di sviluppo → 404).
 In più, facoltative: `ANTIBOT_CHALLENGE`, `ANTIBOT_SECRET`, `ANTIBOT_CHALLENGE_POW`, `ANTIBOT_CHALLENGE_TTL`,
 `ANTIBOT_BANS_FILE`, `ANTIBOT_AI_BOTS_FILE`, `ANTIBOT_TG_TOKEN`/`ANTIBOT_TG_CHAT` — vedi [Protezioni in più](#protezioni-in-più-facoltative).
 
@@ -211,9 +221,29 @@ Oltre ai bot IA già elencati, il sistema aggiunge la lista pubblica e curata
 
 ### Avvisi su Telegram
 
-Con `ANTIBOT_TG_TOKEN` e `ANTIBOT_TG_CHAT` ricevi un messaggio **riassuntivo** (non uno per blocco, e
-mai più di uno ogni 10 minuti — subito se i blocchi si impennano) con quanti blocchi, i motivi e gli IP
-(mascherati; `ANTIBOT_TG_FULLIP=1` per interi). Token e chat vanno nell'ambiente, **mai nel repository**.
+Con `ANTIBOT_TG_TOKEN` e `ANTIBOT_TG_CHAT` ricevi un messaggio **riassuntivo** (non uno per blocco): al
+primo blocco, poi al più ogni 10 minuti, e prima se i blocchi si impennano (mai più di un messaggio al
+minuto). Dentro: quanti blocchi, i motivi e gli IP (mascherati; `ANTIBOT_TG_FULLIP=1` per interi).
+Token e chat vanno nell'ambiente, **mai nel repository**.
+
+**Solo le ondate.** Se i riassunti di routine sono troppi, `ANTIBOT_TG_SPIKE_ONLY=1` li spegne: arriva un
+avviso soltanto quando almeno `ANTIBOT_TG_SPIKE` indirizzi (20) vengono bloccati in due minuti, poi
+silenzio per `ANTIBOT_TG_PAUSE` minuti (15). Fa numero solo il blocco nuovo: lo stesso indirizzo che
+insiste non gonfia il conto. Con `ANTIBOT_TG_NAME` il messaggio comincia col nome del sito, utile se
+lo stesso bot avvisa per più siti. In Node le stesse cose si passano anche come opzioni:
+`telegram: { token, chat, spikeOnly: true, spike: 20, pauseMin: 15, name: 'Il mio sito' }`.
+
+```text
+🛡️ Il mio sito — ondata di blocchi
+23 indirizzi bloccati negli ultimi 2 minuti.
+• 17× programma automatico
+• 4× bot IA
+• 2× trappola
+IP: 203.0.113.x, 198.51.100.x
+```
+
+Per scegliere la soglia guarda quanti blocchi fa il tuo sito in un giorno normale (`guard.info()` o i
+log) e metti un numero che un giorno normale non raggiunge in due minuti.
 
 ## Come provarlo senza bloccarti
 
@@ -233,8 +263,16 @@ ok   403  python-requests
 ok   403  finto Googlebot (IP non di Google)
 ok   403  Chrome senza intestazioni
 ok   403  trappola /.env
+ok   403  trappola /.env con doppia codifica
+ok   403  trappola .git annidata
+ok   403  trappola WordPress (wp-includes)
+ok   403  scanner ffuf
+ok   403  override verso /admin
+ok   405  metodo TRACE
 ok   200  robots.txt leggibile anche dai bot
----- 11 riuscite, 0 no
+ok   404  source map nascosta
+ok   404  package.json nascosto
+---- 17 riuscite, 0 no
 ```
 
 Ogni prova finge un IP delle reti di documentazione (198.51.100.x). Per vedere se Google passa,
@@ -243,8 +281,10 @@ leggi i log (`grep -i googlebot /var/log/nginx/access.log`) invece di fingerti G
 Le altre prove (niente rete, poi un server locale):
 
 ```bash
-node prove/unita.mjs            # funzioni interne Node
-python prove/unita.py           # funzioni interne Python
+node prove/unita.mjs                           # funzioni interne Node
+python prove/unita.py                          # funzioni interne Python
+node --test prove/test-guard.mjs               # middleware Node: trappole, limiti, sfida, avvisi
+python3 -m unittest prove/test_antibot.py -v   # funzioni pure Python (non serve Starlette)
 # sfida invisibile end-to-end (server avviato con ANTIBOT_CHALLENGE=1 ANTIBOT_CHALLENGE_POW=1):
 ./prove/prova-sfida.sh http://127.0.0.1:3000
 ```
@@ -267,6 +307,7 @@ Gli agenti che non usano le skill (Cursor, Gemini CLI, Copilot, Aider…) leggon
 - Il messaggio per le IA funziona con gli agenti che rispettano le istruzioni del proprietario del sito; non è una barriera tecnica.
 - I blocchi possono [sopravvivere ai riavvii](#protezioni-in-più-facoltative) (`bans.json`): acceso di default in Node, con `ANTIBOT_BANS_FILE` in Python. Le liste nere scaricate restano comunque su disco.
 - Solo IPv4 per le liste nere e la lista bianca a tempo.
+- Le trappole cercano, a qualunque profondità, nomi che su un sito normale non esistono (`/.env`, `wp-login.php`, `config.json`, `backup.zip`, `/wordpress/`, `/actuator/`…). Se il tuo sito serve davvero uno di quei percorsi, mettilo in `alwaysOpen` (Node) / `always_open` (Python) e togli la riga dalla mappa nginx: altrimenti chi lo apre viene bloccato. Gli altri casi controllati sono in [`docs/rafforzamento-controlli.md`](docs/rafforzamento-controlli.md).
 - Le soglie (pagine al minuto, richieste API all'ora) vanno regolate sul tuo traffico: un'app che fa molte chiamate API può superarle.
 
 ---
@@ -278,10 +319,10 @@ letting humans, DNS-verified Googlebot/Bingbot and chat link previews through:
 
 - **ufw + fail2ban + ssh hardening** — default deny, ssh rate limit with an allow-list, permanent bans for ssh brute force, `recidive` on all ports, nginx auth and trap jails.
 - **nginx** — `map`s for AI bots, scanners and trap paths; AI bots get a 403 page **with a message addressed to AI agents**, scanners get `444`; catch-all server for direct-IP hits; Cloudflare real-IP script.
-- **Node middleware** (`node/guard.js`, zero dependencies, Express or plain `http`) and **Python ASGI middleware** (`python/antibot_ia.py`, FastAPI/Starlette): public IP blocklists refreshed every 6 h, AI/script user-agents, fake-browser header scoring, honeypots, fake Googlebot detection via reverse+forward DNS, API rate limit, scan detection, time-limited allow-list.
+- **Node middleware** (`node/guard.js`, zero dependencies, Express or plain `http`) and **Python ASGI middleware** (`python/antibot_ia.py`, FastAPI/Starlette): public IP blocklists refreshed every 6 h, AI/script user-agents, fake-browser header scoring, honeypots, fake Googlebot detection via reverse+forward DNS, canonicalised honeypot paths, path-override and `TRACE` blocking, sliding-window limits (API, pages, 404s, sensitive POSTs), time-limited allow-list.
 - **`robots.txt` and `llms.txt`** that spell out the refusal.
 - **A skill for Claude Code and Codex** plus `AGENTS.md` for other coding agents: install safely (backups, allow-list first, `nginx -t`), test with fake IPs on the server — and stop when *they* hit the block page.
-- **Optional extras** (all off by default; see the Italian section above): an invisible JavaScript proof-of-work challenge that stops headless scrapers, persistent/shared bans, the public [ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt) list auto-updated, and throttled Telegram alerts.
+- **Optional extras** (all off by default; see the Italian section above): an invisible JavaScript proof-of-work challenge that stops headless scrapers, persistent/shared bans, the public [ai.robots.txt](https://github.com/ai-robots-txt/ai.robots.txt) list auto-updated, and throttled Telegram alerts (optionally spike-only: one alert per wave of new bans).
 
 Never test your public site from your own machine with bot user-agents: you will ban your own IP.
 Use `prove/prova.sh` on the server.

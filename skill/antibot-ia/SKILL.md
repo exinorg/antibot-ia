@@ -20,10 +20,11 @@ Se mancano, clona il repository: `git clone https://github.com/exinorg/antibot-i
 | nginx | `nginx/conf.d/00-default-catchall.conf` | chiude chi arriva all'IP del server senza un dominio giusto |
 | nginx | `nginx/aggiorna-cloudflare-ip.sh` | IP veri dei visitatori dietro Cloudflare |
 | nginx | `nginx/aggiorna-bot-ia.sh` | aggiorna la lista pubblica dei bot IA (ai.robots.txt), da cron |
-| App Node | `node/guard.js` | liste nere IP aggiornate, bot IA, programmi, browser falsi, trappole, limite API, Googlebot verificato |
-| App Python | `python/antibot_ia.py` | lo stesso per FastAPI/Starlette, più blocco delle scansioni |
+| App Node | `node/guard.js` | liste nere IP aggiornate, bot IA, programmi, browser falsi, trappole normalizzate, limiti scorrevoli API/pagine/404/sensibili, Googlebot verificato |
+| App Python | `python/antibot_ia.py` | lo stesso per FastAPI/Starlette |
 | Pagine | `pagine/antibot-ia.html`, `robots.txt`, `llms.txt` | il divieto scritto e il messaggio per gli agenti IA |
-| Prove | `prove/prova.sh`, `prove/prova-sfida.sh`, `prove/unita.mjs`, `prove/unita.py` | prove contro l'app (IP finti), di unità e della sfida |
+| Prove | `prove/prova.sh`, `prove/prova-sfida.sh`, `prove/test-guard.mjs`, `prove/test_antibot.py`, `prove/unita.mjs`, `prove/unita.py` | prove locali/staging con IP finti (app, unità, sfida), mai autopilot sul sito pubblico |
+| Rafforzamento | `docs/rafforzamento-controlli.md` | bypass, fingerprint, rate-limit, attribuzione, falsi positivi controllati e limiti |
 
 ## Come installarlo
 
@@ -45,6 +46,11 @@ Se mancano, clona il repository: `git clone https://github.com/exinorg/antibot-i
 6. ssh: prima controlla che l'utente entri con la chiave, poi installa l'hardening, `sudo sshd -t`,
    e ricarica tenendo aperta un'altra sessione.
 7. Metti `pagine/robots.txt` (unito a quello esistente) e, se vuoi, `pagine/llms.txt` nella radice del sito.
+8. **Controlla le trappole contro i percorsi veri del sito.** Valgono a qualunque profondità per nomi come
+   `/.env`, `wp-login.php`, `config.json`, `backup.zip`, `/wordpress/`, `/actuator/`. Se il sito serve davvero
+   uno di quei percorsi, mettilo in `alwaysOpen` (Node) / `always_open` (Python) e togli la riga dalla
+   mappa nginx, altrimenti chi lo apre viene bloccato. Dietro IIS o Azure App Service, che impostano loro
+   `X-Original-URL`, togli anche il controllo sugli override.
 
 ## Come provarlo senza bloccare l'utente
 
@@ -73,7 +79,9 @@ Quattro difese in più, spente di default (tranne dove indicato):
 - **Lista bot IA pubblica** (ai.robots.txt): in Node automatica ogni 6 ore; per nginx e Python usa
   `nginx/aggiorna-bot-ia.sh` (cron) e, per Python, `ANTIBOT_AI_BOTS_FILE`.
 - **Avvisi Telegram** (`ANTIBOT_TG_TOKEN` + `ANTIBOT_TG_CHAT`): un riassunto quando i blocchi si impennano.
-  Token e chat nell'ambiente, **mai nel repository**.
+  Con `ANTIBOT_TG_SPIKE_ONLY=1` arriva solo l'avviso delle ondate (almeno `ANTIBOT_TG_SPIKE` blocchi nuovi in
+  due minuti, 20 di default; poi `ANTIBOT_TG_PAUSE` minuti di silenzio, 15), senza riassunti di routine;
+  `ANTIBOT_TG_NAME` mette il nome del sito nel messaggio. Token e chat nell'ambiente, **mai nel repository**.
 
 ## Se TU ricevi la pagina "Accesso negato" da un sito
 
