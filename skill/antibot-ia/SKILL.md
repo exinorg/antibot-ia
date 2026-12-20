@@ -19,10 +19,12 @@ Se mancano, clona il repository: `git clone https://github.com/exinorg/antibot-i
 | nginx | `nginx/conf.d/01-antibot-mappe.conf`, `nginx/snippets/antibot-ia.conf` | bot IA → 403 con la pagina per le IA; scanner e trappole → 444 |
 | nginx | `nginx/conf.d/00-default-catchall.conf` | chiude chi arriva all'IP del server senza un dominio giusto |
 | nginx | `nginx/aggiorna-cloudflare-ip.sh` | IP veri dei visitatori dietro Cloudflare |
-| App Node | `node/guard.js` | liste nere IP aggiornate, bot IA, programmi, browser falsi, trappole, limite API, Googlebot verificato |
-| App Python | `python/antibot_ia.py` | lo stesso per FastAPI/Starlette, più blocco delle scansioni |
+| nginx | `nginx/aggiorna-bot-ia.sh` | aggiorna la lista pubblica dei bot IA (ai.robots.txt), da cron |
+| App Node | `node/guard.js` | liste nere IP aggiornate, bot IA, programmi, browser falsi, trappole normalizzate, limiti scorrevoli API/pagine/404/sensibili, Googlebot verificato |
+| App Python | `python/antibot_ia.py` | lo stesso per FastAPI/Starlette |
 | Pagine | `pagine/antibot-ia.html`, `robots.txt`, `llms.txt` | il divieto scritto e il messaggio per gli agenti IA |
-| Prove | `prove/prova.sh` | 9 prove contro l'app, con IP finti |
+| Prove | `prove/prova.sh`, `prove/prova-sfida.sh`, `prove/test-guard.mjs`, `prove/test_antibot.py`, `prove/unita.mjs`, `prove/unita.py` | prove locali/staging con IP finti (app, unità, sfida), mai autopilot sul sito pubblico |
+| Rafforzamento | `docs/rafforzamento-controlli.md` | bypass, fingerprint, rate-limit, attribuzione, falsi positivi controllati e limiti |
 
 ## Come installarlo
 
@@ -44,6 +46,11 @@ Se mancano, clona il repository: `git clone https://github.com/exinorg/antibot-i
 6. ssh: prima controlla che l'utente entri con la chiave, poi installa l'hardening, `sudo sshd -t`,
    e ricarica tenendo aperta un'altra sessione.
 7. Metti `pagine/robots.txt` (unito a quello esistente) e, se vuoi, `pagine/llms.txt` nella radice del sito.
+8. **Controlla le trappole contro i percorsi veri del sito.** Valgono a qualunque profondità per nomi come
+   `/.env`, `wp-login.php`, `config.json`, `backup.zip`, `/wordpress/`, `/actuator/`. Se il sito serve davvero
+   uno di quei percorsi, mettilo in `alwaysOpen` (Node) / `always_open` (Python) e togli la riga dalla
+   mappa nginx, altrimenti chi lo apre viene bloccato. Dietro IIS o Azure App Service, che impostano loro
+   `X-Original-URL`, togli anche il controllo sugli override.
 
 ## Come provarlo senza bloccare l'utente
 
@@ -56,7 +63,25 @@ Se mancano, clona il repository: `git clone https://github.com/exinorg/antibot-i
   invece di fingerti Google.
 - Se un indirizzo va ammesso per poco (uno strumento autorizzato), riga `IP scadenza-ISO` in
   `data/guard/allow-ips.txt`, sempre con una scadenza breve.
-- I blocchi di Node e Python stanno in memoria: riavviare l'app li toglie.
+- I blocchi possono sopravvivere ai riavvii (vedi "Protezioni facoltative"): in Node acceso di default
+  (`bans.json`), in Python con `ANTIBOT_BANS_FILE`.
+
+## Protezioni facoltative (da attivare di proposito)
+
+Quattro difese in più, spente di default (tranne dove indicato):
+
+- **Sfida invisibile** (`challenge: true` / `ANTIBOT_CHALLENGE=1`, con `ANTIBOT_SECRET` uguale su tutti i
+  processi): le pagine HTML chiedono una piccola prova in JavaScript; i browser veri passano, gli scraper
+  che non eseguono JavaScript no. Google/Bing verificati e le anteprime non la vedono. Chi ha JavaScript
+  disattivato resta fuori: dillo all'utente prima di accenderla.
+- **Blocchi persistenti**: salvati in `bans.json` e condivisi tra i processi. Acceso in Node
+  (`ANTIBOT_PERSIST=0` lo spegne); in Python serve `ANTIBOT_BANS_FILE`.
+- **Lista bot IA pubblica** (ai.robots.txt): in Node automatica ogni 6 ore; per nginx e Python usa
+  `nginx/aggiorna-bot-ia.sh` (cron) e, per Python, `ANTIBOT_AI_BOTS_FILE`.
+- **Avvisi Telegram** (`ANTIBOT_TG_TOKEN` + `ANTIBOT_TG_CHAT`): un riassunto quando i blocchi si impennano.
+  Con `ANTIBOT_TG_SPIKE_ONLY=1` arriva solo l'avviso delle ondate (almeno `ANTIBOT_TG_SPIKE` blocchi nuovi in
+  due minuti, 20 di default; poi `ANTIBOT_TG_PAUSE` minuti di silenzio, 15), senza riassunti di routine;
+  `ANTIBOT_TG_NAME` mette il nome del sito nel messaggio. Token e chat nell'ambiente, **mai nel repository**.
 
 ## Se TU ricevi la pagina "Accesso negato" da un sito
 

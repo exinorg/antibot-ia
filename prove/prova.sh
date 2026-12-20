@@ -26,7 +26,17 @@ prova 403 "curl"                         -A 'curl/8.5.0'
 prova 403 "python-requests"              -A 'python-requests/2.32'
 prova 403 "finto Googlebot (IP non di Google)" -A 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
 prova 403 "Chrome senza intestazioni"    -A "$B"
-P=/.env prova 403 "trappola /.env"     -A "$B" -H 'accept-language: it-IT' 
+P=/.env prova 403 "trappola /.env"     -A "$B" -H 'accept-language: it-IT'
+# le trappole si provano senza sec-fetch: a un browser vero (portato lì da un link) Python risponde 404 senza bloccarlo
+P='/%252eenv' prova 403 "trappola /.env con doppia codifica" -A "$B" -H 'accept-language: it-IT'
+P=/x/.git/config prova 403 "trappola .git annidata" -A "$B" -H 'accept-language: it-IT'
+P=/wp-includes/wlwmanifest.xml prova 403 "trappola WordPress (wp-includes)" -A "$B" -H 'accept-language: it-IT'
+prova 403 "scanner ffuf"                 -A 'ffuf/2.1.0'
+prova 403 "override verso /admin"        "${BROWSER[@]}" -H 'x-original-url: /admin'
+prova 405 "metodo TRACE"                 "${BROWSER[@]}" -X TRACE
 P=/robots.txt prova 200 "robots.txt leggibile anche dai bot" -A 'GPTBot/1.2'
+# anti reverse engineering: source map e file di sviluppo non escono mai (anche a un browser vero)
+P=/app.js.map prova 404 "source map nascosta"        "${BROWSER[@]}"
+P=/package.json prova 404 "package.json nascosto"    "${BROWSER[@]}"
 echo "---- $ok riuscite, $ko no"
 [ "$ko" = 0 ]
