@@ -19,6 +19,16 @@ Claude Code, Codex e gli altri agenti di programmazione.
 
 ---
 
+## 🇬🇧 Control panel
+
+Swipe/scroll through four demo screenshots. **Example data only: IP addresses are masked.**
+
+| Overview | Suspicious traffic | Shared IP blocks | Traffic logs |
+|---|---|---|---|
+| <img src="docs/screenshots/panel-1-overview.svg" alt="Control panel overview" width="220"> | <img src="docs/screenshots/panel-2-suspicious.svg" alt="Suspicious traffic" width="220"> | <img src="docs/screenshots/panel-3-blocks.svg" alt="Shared IP blocks with masked addresses" width="220"> | <img src="docs/screenshots/panel-4-logs.svg" alt="Traffic logs" width="220"> |
+
+---
+
 ## Perché
 
 `robots.txt` è una richiesta gentile: molti crawler delle IA la ignorano, altri si presentano come
