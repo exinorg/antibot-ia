@@ -1,5 +1,11 @@
 # antibot-ia 🛡️
 
+[![Licenza MIT](https://img.shields.io/badge/licenza-MIT-blue.svg)](LICENSE)
+[![nginx](https://img.shields.io/badge/nginx-antibot-009639.svg)](nginx/)
+[![Node.js](https://img.shields.io/badge/Node.js-middleware-339933.svg)](node/)
+[![Python](https://img.shields.io/badge/Python-FastAPI-3776AB.svg)](python/)
+[![Pagina](https://img.shields.io/badge/pagina-exinorg.github.io-orange.svg)](https://exinorg.github.io/antibot-ia/)
+
 **Blocca i bot delle intelligenze artificiali, gli scraper e gli scanner — e lascia un messaggio agli agenti IA.**
 
 Un sistema a strati, provato in produzione su più siti, da copiare sul tuo server:
