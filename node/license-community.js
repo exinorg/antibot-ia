@@ -176,7 +176,7 @@ export function checkIn({ installId, domains, version, attacks = 0, licenseOk = 
   inst.attacks = Math.max(inst.attacks || 0, Number(attacks) || 0);
   inst.lastCheck = now; inst.licenseOk = Boolean(licenseOk);
   inst.status = revokedIds(revokedFile).has(id) ? 'revoked' : (licenseOk ? 'active' : 'invalid');
-  writeJson(data, storeFile);
+  writeJson(storeFile, data);
   return inst;
 }
 export function listInstallations(storeFile = INSTALLATIONS_STORE, revokedFile = REVOKED_STORE) {
@@ -187,12 +187,12 @@ export function listInstallations(storeFile = INSTALLATIONS_STORE, revokedFile =
 }
 export function revokeInstall(installId, revokedFile = REVOKED_STORE) {
   const revoked = revokedIds(revokedFile); revoked.add(String(installId));
-  writeJson({ revoked: [...revoked] }, revokedFile);
+  writeJson(revokedFile, { revoked: [...revoked] });
   return true;
 }
 export function unrevokeInstall(installId, revokedFile = REVOKED_STORE) {
   const revoked = revokedIds(revokedFile); const had = revoked.delete(String(installId));
-  writeJson({ revoked: [...revoked] }, revokedFile);
+  writeJson(revokedFile, { revoked: [...revoked] });
   return had;
 }
 export function unblockReport(id, { removeBlock, storeFile = COMMUNITY_STORE } = {}) {

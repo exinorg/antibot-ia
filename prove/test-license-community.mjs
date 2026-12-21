@@ -45,3 +45,13 @@ const r2 = reportAttack({ ip: '34.82.54.9', type: 'env-git', pathCategory: '/.en
   { optIn: true, license: v, storeFile: store });
 assert.equal(rejectReport(r2.id, store).status, 'rejected');
 console.log('license-community test OK');
+import { checkIn, listInstallations, revokeInstall, unrevokeInstall } from '../node/license-community.js';
+const instStore = path.join(dir, 'installations.json'); const revStore = path.join(dir, 'revoked.json');
+checkIn({ installId: 'test-1', domains: ['automobile.casa'], version: '1', attacks: 5, licenseOk: true },
+  { storeFile: instStore, revokedFile: revStore });
+assert.equal(listInstallations(instStore, revStore)[0].status, 'active');
+revokeInstall('test-1', revStore);
+assert.equal(listInstallations(instStore, revStore)[0].status, 'revoked');
+unrevokeInstall('test-1', revStore);
+assert.equal(listInstallations(instStore, revStore)[0].status, 'active');
+console.log('installations/revoke test OK');
